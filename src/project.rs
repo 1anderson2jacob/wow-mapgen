@@ -8,7 +8,7 @@ use crate::{
     ground::{Ground, SMALL, WALKABLE, tile_at},
     model::{Model, Placed},
     scatter::{self, Outcome, Things},
-    spec::{Feature, MapSpec, Tile, check_folder, number},
+    spec::{Feature, Liquid, MapSpec, Tile, check_folder, number},
     terrain::Terrain,
     wdl, wdt,
 };
@@ -127,6 +127,12 @@ impl Project {
             );
             if asset.ends_with(".m2") {
                 self.load_model(asset)?;
+            } else {
+                ensure!(
+                    self.client.has_shine(asset),
+                    "{asset} would show as bright green in the game, because the client has no _s \
+                     file with its shine; find_assets lists the textures that work"
+                );
             }
         }
         let stock = dbc::maps(&self.client.read(MAP_DBC)?)?;
@@ -188,7 +194,7 @@ impl Project {
         }
         let ground = Ground::new(spec);
         let mut objects = vec![];
-        let mut warnings = vec![];
+        let mut warnings = ground.water.warnings.clone();
         for (id, feature) in &spec.features {
             let Feature::Object(o) = feature else {
                 continue;
@@ -293,7 +299,7 @@ impl Project {
         ];
         let mut warnings = world.warnings;
         let adts: Vec<Result<adt::Adt>> = thread::scope(|scope| {
-            let build = |tile| adt::build(&spec, &world.objects, world.grass, tile);
+            let build = |tile| adt::build(&spec, &world.ground, &world.objects, world.grass, tile);
             let work: Vec<_> = spec
                 .tiles
                 .iter()
@@ -458,11 +464,22 @@ impl World<'_> {
         }
         let map_area = count as f64 * crate::spec::TILE.powi(2);
         let regions = &self.ground.regions;
-        let walkable: f64 = regions.iter().map(|r| r.square_yards).sum();
+        let swimming: f64 = regions.iter().map(|r| r.swimming).sum();
+        let walkable = regions.iter().map(|r| r.square_yards).sum::<f64>() - swimming;
         out += &format!(
             "{:.1}% of the map is walkable (up to {WALKABLE:.0} degrees and not inside something solid)\n",
             100.0 * walkable / map_area
         );
+        if swimming > 0.0 {
+            out += &format!(
+                "{:.1}% is water deep enough to swim in\n",
+                100.0 * swimming / map_area
+            );
+        }
+        let lava = self.ground.lava();
+        if lava > 0.0 {
+            out += &format!("{:.1}% is lava, which players can't cross\n", 100.0 * lava);
+        }
         // Slivers on steep ground are common and nobody needs to hear of them.
         let large = |r: &&crate::ground::Region| r.square_yards >= SMALL;
         for (i, r) in regions
@@ -472,10 +489,14 @@ impl World<'_> {
             .take(10)
         {
             out += &format!(
-                "region {}: {:.0} sq yd ({:.1}% of the map), around {:.1}, {:.1}\n",
+                "region {}: {:.0} sq yd ({:.1}% of the map{}), around {:.1}, {:.1}\n",
                 i + 1,
                 r.square_yards,
                 100.0 * r.square_yards / map_area,
+                match 100.0 * r.swimming / r.square_yards {
+                    share if share >= 0.1 => format!(", {share:.1}% of it swimming"),
+                    _ => String::new(),
+                },
                 r.inside[0],
                 r.inside[1]
             );
@@ -483,7 +504,7 @@ impl World<'_> {
         let total = regions.iter().filter(large).count();
         if total > 1 {
             out += &format!(
-                "Players can't walk between these {total} regions; find_route shows what is in the way.\n"
+                "Players can't walk or swim between these {total} regions; find_route shows what is in the way.\n"
             );
         }
         if regions.len() > total {
@@ -491,6 +512,25 @@ impl World<'_> {
                 "{} more patch(es) under {SMALL} sq yd are cut off\n",
                 regions.len() - total
             );
+        }
+        for w in self.ground.water.sources.iter().filter(|w| w.area > 0.0) {
+            let [lo, hi] = w.level;
+            let level = if hi - lo < 0.05 {
+                format!("at {lo:.1} yd")
+            } else {
+                format!("from {lo:.1} to {hi:.1} yd")
+            };
+            out += &format!(
+                "{} ({}): surface {level}, about {:.0} sq yd, up to {:.1} yd deep",
+                w.id,
+                w.liquid.name(),
+                w.area,
+                w.deepest
+            );
+            if w.liquid != Liquid::Lava {
+                out += &format!(", {:.0}% deep enough to swim in", 100.0 * w.deep / w.area);
+            }
+            out += "\n";
         }
         for s in &self.scatters {
             let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();

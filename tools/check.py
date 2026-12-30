@@ -19,6 +19,12 @@ TILE = 533.33333
 CHUNK = TILE / 16
 CELL = TILE / 128
 WALKABLE = math.tan(math.radians(50))
+# How each liquid on Blizzard's ground is stored: with depths only (2), heights
+# and depths (0), or heights and texture coordinates (1).
+OCEAN, LAVA = 2, 7
+# Shares of faulty water that Blizzard's own tiles stay under.
+WATER_DRY, WATER_DARK = 0.02, 0.15
+FORMATS = {1: 0, OCEAN: 2, 5: 0, LAVA: 1, 81: 0, 181: 0}
 
 errors = []
 
@@ -140,6 +146,9 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
     c = chunks(d, label)
     mhdr = c["MHDR"][0]
     names = "MCIN MTEX MMDX MMID MWMO MWID MDDF MODF".split()
+    ofs_water = unpack("I", d, mhdr + 0x28)[0]
+    if bool(ofs_water) != ("MH2O" in c) or ofs_water and magic(d, mhdr + ofs_water) != "MH2O":
+        err(f"{label}: MHDR offset for MH2O is wrong")
     for i, n in enumerate(names):
         at = mhdr + unpack("I", d, mhdr + 4 + 4 * i)[0]
         if magic(d, at) != n:
@@ -260,6 +269,8 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
     if offsets:
         print(f"  doodads {len(offsets)} on this tile, origin minus ground "
               f"{min(offsets):.1f}..{max(offsets):.1f} yd")
+    water = read_water(d, c, label)
+    check_water(water, grid, label)
     flat = [v for row in grid for v in row]
     regions = walkable_regions(grid)
     print(f"  height {min(flat):.1f}..{max(flat):.1f} yd, walkable "
@@ -267,6 +278,97 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
     for n, a, z in regions[:3]:
         print(f"    {n} cells, {a:.0f}-{z:.0f} yd from the north edge")
     return grid, {p[1]: p[2:] for p in doodads}
+
+
+def read_water(d, c, label):
+    """The water of a tile, by chunk [column, row]."""
+    found = {}
+    if "MH2O" not in c:
+        return found
+    start, size = c["MH2O"]
+
+    def data(fmt, at):
+        if at + struct.calcsize("<" + fmt) > size:
+            raise IndexError("water data runs past its chunk")
+        return unpack(fmt, d, start + at)
+
+    for i in range(256):
+        first, layers, attributes = data("3I", 12 * i)
+        if not layers:
+            continue
+        kind, form, lo, hi, left, top, w, h, bitmap, vertices = data("HHffBBBBII", first)
+        where = f"{label}: water in chunk {i % 16},{i // 16}"
+        if FORMATS.get(kind) != form:
+            err(f"{where} is of type {kind} with format {form}")
+            continue
+        if not (w and h and left + w <= 8 and top + h <= 8):
+            err(f"{where} covers {w}x{h} squares from {left},{top}")
+            continue
+        bits = (1 << w * h) - 1
+        if bitmap:
+            bits = int.from_bytes(bytes(data(f"{(w * h + 7) // 8}B", bitmap)), "little")
+        corners = [(top + r, left + k) for r in range(h + 1) for k in range(w + 1)]
+        levels, depths = [hi] * len(corners), None
+        if vertices and form != 2:
+            levels = data(f"{len(corners)}f", vertices)
+        if vertices and form != 1:
+            depths = data(f"{len(corners)}B", vertices + (4 * len(corners) if form == 0 else 0))
+        # Without attributes, all of it is deep sea.
+        fish, deep = data("2Q", attributes) if attributes else (2 ** 64 - 1, 2 ** 64 - 1)
+        found[i % 16, i // 16] = {
+            "kind": kind, "range": (lo, hi), "fish": fish, "deep": deep,
+            "wet": {(top + n // w, left + n % w) for n in range(w * h) if bits >> n & 1},
+            "levels": dict(zip(corners, levels)),
+            "depths": dict(zip(corners, depths)) if depths else {}}
+    return found
+
+
+def around(row, col):
+    return [(row, col), (row, col + 1), (row + 1, col), (row + 1, col + 1)]
+
+
+def check_water(water, grid, label):
+    """Water must cover the ground below its surface and nothing else, join up
+    from chunk to chunk, and store the right depths."""
+    squares = dry = steps = shades = dark = fishing = 0
+    kinds, joined = {}, {}
+    for (ix, iy), w in water.items():
+        kinds[w["kind"]] = kinds.get(w["kind"], 0) + len(w["wet"])
+        lo, hi = w["range"]
+        if w["kind"] == OCEAN and (lo, hi) != (0, 0):
+            err(f"{label}: the ocean in chunk {ix},{iy} is at {lo:.1f}..{hi:.1f} yd, not 0")
+        for r, k in w["wet"]:
+            squares += 1
+            ground = [grid[iy * 8 + a][ix * 8 + b] for a, b in around(r, k)]
+            level = [w["levels"][p] for p in around(r, k)]
+            if min(level) < lo - 0.5 or max(level) > hi + 0.5:
+                steps += 1
+            depth = [a - b for a, b in zip(level, ground)]
+            # Half a yard, because the middle of the square can be lower.
+            dry += max(depth) < -0.5
+            for p, at, under in zip(around(r, k), level, depth):
+                joined.setdefault((w["kind"], iy * 8 + p[0], ix * 8 + p[1]), set()).add(round(at, 1))
+                if w["depths"]:
+                    shades += 1
+                    want = under * (1.722 if w["kind"] == OCEAN else 8.971)
+                    dark += abs(w["depths"][p] - min(255, max(0, want))) > 5
+            if w["kind"] == 5 and (min(depth) >= 1.1 or min(depth) < 0.9):
+                fishing += (w["fish"] >> r * 8 + k & 1) != (min(depth) >= 1)
+    breaks = sum(max(v) - min(v) > 0.2 for v in joined.values())
+    for count, total, share, what in (
+            (dry, squares, WATER_DRY, "squares lie on ground higher than their surface"),
+            (steps, squares, 0.02, "squares are outside the height range of their chunk"),
+            (dark, shades, WATER_DARK, "corners have the wrong depth"),
+            (fishing, squares, 0.02, "squares are wrong about fishing"),
+            (breaks, len(joined), 0.01, "corners have a gap in the surface")):
+        if count > share * total:
+            err(f"{label}: {count} of {total} water {what}")
+    if squares:
+        deep = sum(w["deep"] != 0 for w in water.values() if w["kind"] == OCEAN)
+        print(f"  water in {len(water)} chunks, squares by type {kinds}, "
+              f"{deep} chunk(s) of deep sea")
+    return {"squares": squares, "dry": dry, "steps": steps, "shades": shades, "dark": dark,
+            "fishing": fishing, "breaks": breaks, "joined": len(joined)}
 
 
 def cell_shares(maps, cell):

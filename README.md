@@ -2,14 +2,14 @@
 
 Generates World of Warcraft 3.3.5a maps from code, with the aim of letting an AI agent build complete maps over MCP.
 
-A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, ground textures, objects and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
+A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, water, ground textures, objects and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
 
 There are two maps so far, both made over MCP and tried in the 3.3.5a client on an AzerothCore server:
 
 - `maps/MapgenTest.json`: a one-tile test map with a forest and a ridge.
 - `maps/Volcano.json`: nine tiles, with a volcano in a swamp, wetlands around that, and forest around it all.
 
-Buildings (WMOs), water and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
+Buildings (WMOs) and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
 
 ## Set up
 
@@ -39,9 +39,9 @@ To use the server from Claude Code, put this in `.mcp.json` in this folder, with
 | `list_maps`, `get_map` | Show the maps, or one map's spec with a summary of its ground |
 | `create_map`, `change_map` | Start a map, or change its settings: tiles, base texture, light and so on |
 | `add_features`, `change_feature`, `remove_features` | Edit what is on the map, down to a single tree |
-| `inspect` | Height, slope, textures, nearby objects and walkability at given points |
-| `find_route` | The way on foot between two points, or what blocks it |
-| `view_map` | The map as text: heights, walkable regions, textures or objects |
+| `inspect` | Height, slope, water, textures, nearby objects and walkability at given points |
+| `find_route` | The way between two points, on foot or also swimming, or what blocks it |
+| `view_map` | The map as text: heights, walkable regions, water, textures or objects |
 | `find_assets` | Search the client for textures and the grass that grows on them, models and light |
 | `build_map` | Generate the game files and check them |
 
@@ -49,11 +49,26 @@ Positions are world coordinates in yards, as `.gps` shows them in game: x grows 
 
 Features apply in the order they are listed. Each has a permanent id, such as `hill-2`, that is never reused.
 
+### Water
+
+A `water` is a lake, river, ocean or lava. It fills the ground that is lower than its surface, so it needs a hollow: a hill or ridge with negative height, or for a river a `level` a few yards lower than the water. It can cover the whole map, an area, or a course that runs downhill.
+
+- The ocean is always at height 0, because the client has no other. A map with a coast needs its land above that.
+- Players wade up to 1.5 yards deep and swim in deeper water. Routes may swim, unless told not to, and never cross lava.
+- A chunk (33 yards) can't hold both water and lava.
+- There is no deep sea that tires swimmers, so they can swim to the edge of the map.
+
+Water that stops in the open, or drops like a wall, gets a warning.
+
 ### Forests
 
-A `scatter` fills an area with trees, bushes or rocks at a given density. It keeps off steep slopes, roads, solid objects and what earlier scatters place.
+A `scatter` fills an area with trees, bushes or rocks at a given density. It keeps off steep slopes, roads, water, solid objects and what earlier scatters place.
 
 Each thing in it has its own id, such as `scatter-10/8849.8409`, which `inspect` shows. Changing or removing one leaves all the others where they are. So does changing the density, the area or a road: that only adds or removes things.
+
+### Textures
+
+The client keeps the shine of a ground texture in a second file, ending in `_s.blp`. Without it, the ground shows as bright green, so such textures are refused and `find_assets` leaves them out.
 
 ### Grass
 
@@ -84,11 +99,18 @@ target/release/wow-mapgen extract "<client folder>" stock 'World\Maps\Azeroth\Az
 python3 tools/check.py stock Azeroth
 ```
 
-Two tests go with them. The first plants faults in a built map and makes sure `check.py` finds each one. The second makes a hilly, wooded map over MCP and compares the server's answers with the files:
+Two tests go with them. The first plants faults in a built map and makes sure `check.py` finds each one. The second makes a hilly, wooded map with water over MCP and compares the server's answers with the files:
 
 ```bash
 python3 tools/test_check.py out/MapgenTest
 python3 tools/test_server.py target/release/wow-mapgen "<client folder>"
+```
+
+`MapgenTest` has no water, so to plant water faults as well, let the second test keep its map:
+
+```bash
+python3 tools/test_server.py target/release/wow-mapgen "<client folder>" /tmp/servertest
+python3 tools/test_check.py /tmp/servertest/out/ServerTest
 ```
 
 Slopes up to 50° count as walkable. In the client, a player walking up the test ridge stopped where the ground goes from 43–45° to 53°, which fits that limit. AzerothCore's `mmaps_generator` allows up to 60°, so creatures may cross slopes that players can't.

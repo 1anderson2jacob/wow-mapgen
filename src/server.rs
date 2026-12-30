@@ -3,9 +3,9 @@
 //! Everything goes over stdout, so nothing here may print.
 
 use crate::{
-    ground::{Barrier, WALKABLE, flat_distance, tile_at},
+    ground::{Barrier, RUN_SPEED, SWIM, SWIM_SPEED, WALKABLE, flat_distance, tile_at},
     project::{Project, World},
-    spec::{CHUNK, Feature, MapSpec, Tile, asset_path, elwynn_forest},
+    spec::{CHUNK, Feature, Liquid, MapSpec, Tile, asset_path, elwynn_forest},
 };
 use anyhow::{Context, Result, ensure};
 use indexmap::IndexMap;
@@ -23,7 +23,7 @@ use std::{fmt::Write, path::Path, sync::Mutex};
 
 const INSTRUCTIONS: &str = "\
 Builds World of Warcraft 3.3.5a maps. A map is a spec: a list of features (hill, ridge, noise, \
-level, paint, object, scatter) on one or more tiles. Change the spec with these tools, check \
+level, paint, water, object, scatter) on one or more tiles. Change the spec with these tools, check \
 the result with inspect, find_route and view_map, then turn it into game files with build_map. No \
 screenshots are needed: the answers are computed from the same ground the files get.
 
@@ -41,7 +41,11 @@ slopes of up to 50 degrees.
 
 A scatter is a forest or other group of models from one feature. Each thing in it has its own id, \
 such as scatter-7/8123.9044, that inspect shows and change_feature and remove_features accept. \
-Grass grows by itself on textures that have it; find_assets shows which do.";
+Grass grows by itself on textures that have it; find_assets shows which do.
+
+Water, ocean and lava fill the ground that is lower than their surface. Players wade through water \
+up to 1.5 yards deep, swim in deeper water and can't cross lava. The sea is always at height 0, so \
+a map with a coast needs its land above that.";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +138,14 @@ struct FindRoute {
     from: [f64; 2],
     /// [x, y] to reach.
     to: [f64; 2],
+    /// Whether the way may lead through water too deep to stand in. Default
+    /// true; false asks for a way on foot.
+    #[serde(default = "yes")]
+    swim: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -141,8 +153,11 @@ struct FindRoute {
 enum Show {
     /// 0 to 9, from the lowest to the highest ground in view.
     Height,
-    /// Which separate region each spot belongs to, and what blocks it.
+    /// Which separate region each spot belongs to, where players swim, and
+    /// what blocks the rest.
     Walk,
+    /// How deep the water is, and where lava is.
+    Water,
     /// The texture that shows most at each spot.
     Texture,
     /// What stands where, including everything the scatters place.
@@ -377,8 +392,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Report what is at given points: height, slope, whether players can walk \
-                       there, textures, which features shaped the ground, and objects nearby.",
+        description = "Report what is at given points: height, slope, water, whether players can \
+                       walk or swim there, textures, which features shaped the ground, and objects nearby.",
         annotations(read_only_hint = true)
     )]
     fn inspect(&self, Parameters(p): Parameters<Inspect>) -> Reply {
@@ -395,16 +410,16 @@ impl Server {
     }
 
     #[tool(
-        description = "Find the shortest way on foot between two points. If there is none, says \
-                       where the best way through is blocked and by which features. Doesn't count \
-                       on jumping or dropping down.",
+        description = "Find the quickest way between two points, on foot and, unless swim is \
+                       false, swimming. If there is none, says where the best way through is \
+                       blocked and by which features. Doesn't count on jumping or dropping down.",
         annotations(read_only_hint = true)
     )]
     fn find_route(&self, Parameters(p): Parameters<FindRoute>) -> Reply {
         self.run(|project| {
             let spec = project.load(&p.map)?;
             let world = project.world(&spec)?;
-            route_report(&world, p.from, p.to)
+            route_report(&world, p.from, p.to, p.swim)
         })
     }
 
@@ -479,10 +494,26 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
     } else {
         format!("slope {slope:.1} degrees down to the {down}")
     };
+    let water = world.ground.depth(x, y);
+    if let Some((depth, source)) = water {
+        out += &format!(
+            "\n  {} {depth:.2} yd deep, surface at {:.2} yd ({})",
+            source.liquid.name(),
+            z + depth,
+            source.id
+        );
+    }
     out += &match world.ground.blocker(x, y) {
         Some(i) => format!("\n  not walkable: {} is in the way", world.objects[i].id),
         None => match world.ground.region(x, y) {
-            Some(r) if r > 0 => format!("\n  walkable, region {r}"),
+            Some(r) if r > 0 => match water {
+                Some((depth, _)) if depth > SWIM => format!("\n  players swim here, region {r}"),
+                _ => format!("\n  walkable, region {r}"),
+            },
+            _ if world.ground.burns(x, y) => match water {
+                Some(_) => "\n  not walkable: lava".to_string(),
+                None => "\n  not walkable: within a yard of lava".to_string(),
+            },
             _ if slope >= WALKABLE => {
                 format!("\n  not walkable: steeper than {WALKABLE:.0} degrees")
             }
@@ -530,15 +561,18 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
     out + "\n"
 }
 
-fn route_report(world: &World, from: [f64; 2], to: [f64; 2]) -> Result<String> {
+fn route_report(world: &World, from: [f64; 2], to: [f64; 2], swim: bool) -> Result<String> {
     for [x, y] in [from, to] {
         ensure!(
             world.ground.region(x, y) != Some(0),
-            "{x}, {y} is not walkable ground, so start or end somewhere else:\n{}",
+            "{x}, {y} is not a place where players can be, so start or end somewhere else:\n{}",
             point_report(world, [x, y])
         );
     }
-    let route = world.ground.route(from, to).map_err(anyhow::Error::msg)?;
+    let route = world
+        .ground
+        .route(from, to, swim)
+        .map_err(anyhow::Error::msg)?;
     let straight = flat_distance(from, to);
     if route.blocked.is_empty() {
         let points: Vec<String> = route
@@ -546,19 +580,33 @@ fn route_report(world: &World, from: [f64; 2], to: [f64; 2]) -> Result<String> {
             .iter()
             .map(|[x, y]| {
                 let z = world.ground.height(*x, *y).unwrap_or_default();
-                format!("  {x:.1}, {y:.1}, {z:.1}")
+                match world.ground.depth(*x, *y) {
+                    Some((depth, source)) if depth > SWIM => {
+                        format!(
+                            "  {x:.1}, {y:.1}, {:.1} swimming in {}",
+                            z + depth,
+                            source.id
+                        )
+                    }
+                    _ => format!("  {x:.1}, {y:.1}, {z:.1}"),
+                }
             })
             .collect();
-        // 7 yards per second is the normal running speed.
+        let walked = route.yards - route.swum;
+        let swum = if route.swum > 0.0 {
+            format!(" and {:.0} yd swimming", route.swum)
+        } else {
+            String::new()
+        };
         return Ok(format!(
-            "Yes: {:.0} yd on foot, about {:.0} s of running ({straight:.0} yd in a straight line).\n{}",
-            route.yards,
-            route.yards / 7.0,
+            "Yes: {walked:.0} yd on foot{swum}, about {:.0} s ({straight:.0} yd in a straight line).\n{}",
+            walked / RUN_SPEED + route.swum / SWIM_SPEED,
             points.join("\n")
         ));
     }
+    let how = if swim { "walk or swim" } else { "walk" };
     let mut out = format!(
-        "No: players can't walk there. The way with the least blocked ground is blocked in {} place(s):\n",
+        "No: players can't {how} there. The way with the least blocked ground is blocked in {} place(s):\n",
         route.blocked.len()
     );
     for b in &route.blocked {
@@ -584,6 +632,9 @@ fn barrier_report(world: &World, b: &Barrier) -> String {
             .map(|(id, _)| *id)
             .collect();
         out += &format!(", shaped by {}", ids.join(", "));
+    }
+    if !b.water.is_empty() {
+        out += &format!(", through {}", b.water.join(", "));
     }
     let objects: Vec<&str> = b.objects.iter().map(|i| &*world.objects[*i].id).collect();
     if !objects.is_empty() {
@@ -645,8 +696,15 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
                     let share = (h - low) / (high - low).max(0.01);
                     char::from(b'0' + (share * 10.0).min(9.0) as u8)
                 }
+                Show::Water => match ground.depth(x, y) {
+                    None => '.',
+                    Some((_, source)) if source.liquid == Liquid::Lava => '!',
+                    Some((depth, _)) => char::from(b'0' + depth.min(9.0) as u8),
+                },
                 Show::Walk => match (ground.region(x, y), ground.blocker(x, y)) {
                     (_, Some(_)) => 'o',
+                    (Some(0), _) if ground.burns(x, y) => '!',
+                    (Some(1..), _) if ground.depth(x, y).is_some_and(|d| d.0 > SWIM) => '~',
                     (Some(r @ 1..=9), _) => char::from(b'0' + r as u8),
                     (Some(0), _) => '#',
                     _ => '+',
@@ -710,7 +768,12 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
         )?,
         Show::Walk => writeln!(
             out,
-            "1-9 walkable region, + smaller region, # too steep, o blocked by an object"
+            "1-9 walkable region, + smaller region, ~ swimming, # too steep, ! lava, o blocked by \
+             an object"
+        )?,
+        Show::Water => writeln!(
+            out,
+            "0-9 whole yards of depth, 9 is 9 or more, ! lava, . dry. Players swim from {SWIM:.1} yd"
         )?,
         Show::Texture => {
             for (i, t) in textures.iter().enumerate() {

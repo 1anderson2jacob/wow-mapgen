@@ -32,7 +32,7 @@
     "paint-4": {
       "kind": "paint",
       "note": "Rock on steep ground",
-      "texture": "tileset/elwynn/elwynnrockbase.blp",
+      "texture": "tileset/elwynn/elwynnrock2base.blp",
       "slope": [20.0, 50.0]
     },
     "object-5": {

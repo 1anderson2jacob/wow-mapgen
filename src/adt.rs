@@ -2,10 +2,11 @@
 
 use crate::{
     grass::Grass,
-    ground::{corner, vertex},
+    ground::{Ground, corner, vertex},
     model::Placed,
-    spec::{CHUNK, MapSpec, TILE, Tile},
+    spec::{CHUNK, Liquid, MapSpec, TILE, Tile},
     terrain::Terrain,
+    water::{ChunkWater, SIDE},
 };
 use anyhow::Result;
 use wow_adt::{
@@ -22,6 +23,10 @@ use wow_adt::{
             mcrf::McrfChunk,
             mcse::McseChunk,
             mcvt::McvtChunk,
+        },
+        mh2o::{
+            DepthOnlyVertex, HeightDepthVertex, HeightUvVertex, Mh2oAttributes, Mh2oChunk,
+            Mh2oEntry, Mh2oInstance, UvMapEntry, VertexDataArray,
         },
     },
 };
@@ -40,6 +45,15 @@ const MAX_LAYERS: usize = 3;
 /// Shares below this round to nothing in 4 bits.
 const VISIBLE: f64 = 0.5 / 15.0;
 
+/// Units of depth per yard, in the byte that makes water darker. Measured on
+/// Blizzard's maps, like the other numbers for water.
+const OCEAN_DEPTH: f64 = 1.722;
+const WATER_DEPTH: f64 = 8.971;
+/// Players can fish where water is this deep at all four corners of a square.
+const FISHABLE: f64 = 1.0;
+/// How far lava's texture moves on per square. Repeats every tile exactly.
+const LAVA_STEP: f64 = 128.0 / 3.0;
+
 pub struct Adt {
     pub bytes: Vec<u8>,
     /// Textures left out because a chunk had too many, with the number of
@@ -56,7 +70,13 @@ struct Layers<'a> {
     dropped: Vec<&'a str>,
 }
 
-pub fn build(spec: &MapSpec, objects: &[Placed], grass: &Grass, tile: Tile) -> Result<Adt> {
+pub fn build(
+    spec: &MapSpec,
+    ground: &Ground,
+    objects: &[Placed],
+    grass: &Grass,
+    tile: Tile,
+) -> Result<Adt> {
     let whole = Terrain::new(spec);
     let areas: Vec<Terrain> = (0..256)
         .map(|i| {
@@ -145,6 +165,18 @@ pub fn build(spec: &MapSpec, objects: &[Placed], grass: &Grass, tile: Tile) -> R
             flags: 0,
         });
     }
+    let water: Vec<Option<ChunkWater>> = (0..256).map(|i| ground.water.chunk(tile, i)).collect();
+    if water.iter().any(Option::is_some) {
+        let entries = water
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                w.as_ref()
+                    .map_or_else(Mh2oEntry::default, |w| fill(w, ground, tile, i))
+            })
+            .collect();
+        adt = adt.add_water_data(Mh2oChunk { entries });
+    }
     let mut bytes = adt.build()?.to_bytes()?;
     match_stock_files(&mut bytes);
     Ok(Adt { bytes, dropped })
@@ -163,6 +195,96 @@ fn reach(object: &Placed, tile: Tile) -> [[f64; 2]; 2] {
         [(north - hi[0]) / CHUNK, (west - hi[1]) / CHUNK],
         [(north - lo[0]) / CHUNK, (west - lo[1]) / CHUNK],
     ]
+}
+
+/// Writes a chunk's water the way Blizzard's files have it: the smallest
+/// rectangle that holds all wet squares, and which of those are wet.
+fn fill(water: &ChunkWater, ground: &Ground, tile: Tile, index: usize) -> Mh2oEntry {
+    const CORNERS: usize = SIDE + 1;
+    let wet = || (0..SIDE * SIDE).filter(|i| water.wet[*i]);
+    let range = |of: fn(usize) -> usize| {
+        let (lo, hi) = wet().fold((SIDE, 0), |(lo, hi), i| (lo.min(of(i)), hi.max(of(i))));
+        (lo, hi + 1 - lo)
+    };
+    let ((top, height), (left, width)) = (range(|i| i / SIDE), range(|i| i % SIDE));
+    let known = water.levels.iter().copied().filter(|l| !l.is_nan());
+    let lowest = known.clone().fold(f64::INFINITY, f64::min);
+    let highest = known.fold(f64::NEG_INFINITY, f64::max);
+
+    // Corners that no wet square touches are never drawn, but need some height.
+    let level = |i: usize| {
+        if water.levels[i].is_nan() {
+            lowest
+        } else {
+            water.levels[i]
+        }
+    };
+    let depth = |i: usize| level(i) - ground.corner(tile, index, i / CORNERS, i % CORNERS);
+    let shade = |i: usize, per_yard: f64| (depth(i) * per_yard).round().clamp(0.0, 255.0) as u8;
+    let vertices = match water.liquid {
+        Liquid::Ocean => VertexDataArray::DepthOnly(Box::new(std::array::from_fn(|i| {
+            let depth = shade(i, OCEAN_DEPTH);
+            Some(DepthOnlyVertex { depth })
+        }))),
+        Liquid::Water => VertexDataArray::HeightDepth(Box::new(std::array::from_fn(|i| {
+            let (height, depth) = (level(i) as f32, shade(i, WATER_DEPTH));
+            Some(HeightDepthVertex { height, depth })
+        }))),
+        Liquid::Lava => VertexDataArray::HeightUv(Box::new(std::array::from_fn(|i| {
+            let along = |chunk: usize, corner: usize| {
+                ((chunk * SIDE + corner) as f64 * LAVA_STEP).round() as u16
+            };
+            let (u, v) = (
+                along(index % 16, i % CORNERS),
+                along(index / 16, i / CORNERS),
+            );
+            let height = level(i) as f32;
+            Some(HeightUvVertex {
+                height,
+                uv: UvMapEntry { u, v },
+            })
+        }))),
+    };
+    let (liquid_type, format) = match water.liquid {
+        Liquid::Water => (5, 0),
+        Liquid::Ocean => (2, 2),
+        Liquid::Lava => (7, 1),
+    };
+    let bitmap = (0..width * height)
+        .filter(|i| water.wet[(top + i / width) * SIDE + left + i % width])
+        .fold(0u64, |bits, i| bits | 1 << i);
+    let fishable = wet()
+        .filter(|i| {
+            let first = i / SIDE * CORNERS + i % SIDE;
+            let corners = [first, first + 1, first + CORNERS, first + CORNERS + 1];
+            match water.liquid {
+                Liquid::Water => corners.iter().all(|c| depth(*c) >= FISHABLE),
+                Liquid::Ocean => true,
+                Liquid::Lava => false,
+            }
+        })
+        .fold(0u64, |bits, i| bits | 1 << i);
+    Mh2oEntry {
+        instances: vec![Mh2oInstance {
+            liquid_type,
+            liquid_object_or_lvf: format,
+            min_height_level: lowest as f32,
+            max_height_level: highest as f32,
+            x_offset: left as u8,
+            y_offset: top as u8,
+            width: width as u8,
+            height: height as u8,
+            // The library fills in where things are.
+            offset_exists_bitmap: 0,
+            offset_vertex_data: 0,
+        }],
+        vertex_data: vec![Some(vertices)],
+        exists_bitmaps: vec![(bitmap.count_ones() as usize != width * height).then_some(bitmap)],
+        // Leaving this out would make the whole chunk deep sea, where
+        // swimmers tire and drown.
+        attributes: Some(Mh2oAttributes { fishable, deep: 0 }),
+        ..Default::default()
+    }
 }
 
 /// Works out a chunk's texture layers. The client draws each layer over the

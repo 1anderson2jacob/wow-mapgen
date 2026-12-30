@@ -57,7 +57,7 @@ pub struct Outcome {
     pub models: Vec<(String, usize)>,
     /// Spots left empty because the ground is too steep.
     pub steep: usize,
-    /// Spots left empty for each road, object or earlier scatter, by its id.
+    /// Spots left empty for each road, water, object or earlier scatter, by its id.
     /// Most first.
     pub kept_off: Vec<(String, usize)>,
 }
@@ -313,7 +313,10 @@ pub fn place<'a>(
         let on_road = roads.iter().find(|(_, line, width)| {
             along(line, at[0], at[1]).0 - width / 2.0 < radius + scatter.clearance
         });
-        let blocker = on_road.map(|(id, ..)| *id).or_else(|| {
+        let in_water = ground.depth(at[0], at[1]).map(|(_, source)| &*source.id);
+        let in_water = in_water.filter(|id| !scatter.allowed_on.iter().any(|a| a == id));
+        let on_road = on_road.map(|(id, ..)| *id).or(in_water);
+        let blocker = on_road.or_else(|| {
             nearby.at(at).find_map(|o| {
                 // Scattered things may touch, but not grow through each other.
                 let scatter_id = o.id.split_once('/').map(|(id, _)| id);
@@ -563,6 +566,23 @@ mod tests {
         let (more, warnings) = grow(&spec(json!([road, hill, allowed])));
         assert!(more.values().any(|t| (t.1[0] + 100.0).abs() < 4.0));
         assert!(warnings.len() == 1 && warnings[0].contains("level-9"));
+    }
+
+    #[test]
+    fn water_stays_clear_unless_allowed() {
+        let hollow = json!({"kind": "hill", "at": [-250, 0], "height": -9, "radius": 150});
+        let lake = json!({"kind": "water", "height": -3});
+        let (free, _) = grow(&spec(json!([hollow, trees(json!({}))])));
+        let s = spec(json!([hollow, lake, trees(json!({}))]));
+        let (all, _) = grow(&s);
+        // The same seed, so only the trees in the water differ.
+        assert!(matches!(compare(&free, &all), (10.., 0, true)));
+        let ground = Ground::new(&s);
+        assert!(all.values().all(|t| ground.depth(t.1[0], t.1[1]).is_none()));
+        let swamp = trees(json!({"allowed_on": ["water-2"]}));
+        let (wet, warnings) = grow(&spec(json!([hollow, lake, swamp])));
+        assert_eq!(compare(&free, &wet), (0, 0, true));
+        assert!(warnings.is_empty());
     }
 
     #[test]

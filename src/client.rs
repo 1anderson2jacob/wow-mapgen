@@ -2,7 +2,7 @@
 
 use crate::{model::Model, spec::asset_path};
 use anyhow::{Context, Result, bail, ensure};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 use wow_mpq::PatchChain;
 
 /// Stock archives, lowest to highest priority. `{l}` is the locale.
@@ -24,6 +24,12 @@ const STOCK_LOCALE: &[&str] = &[
     "patch-{l}-2.MPQ",
     "patch-{l}-3.MPQ",
 ];
+
+/// The file with the shine of a ground texture. If it is missing, the client
+/// draws the ground bright green, unless its specular setting is off.
+fn shine(texture: &str) -> String {
+    format!("{}_s.blp", texture.strip_suffix(".blp").unwrap_or(texture))
+}
 
 pub struct Client {
     chain: PatchChain,
@@ -60,6 +66,11 @@ impl Client {
         self.chain.contains_file(name)
     }
 
+    /// Whether a ground texture has everything the client needs to draw it.
+    pub fn has_shine(&self, texture: &str) -> bool {
+        self.contains(&shine(texture))
+    }
+
     pub fn model(&mut self, name: &str) -> Result<Model> {
         Model::parse(&self.read(name)?).with_context(|| format!("reading {name}"))
     }
@@ -77,17 +88,19 @@ impl Client {
         Ok(names)
     }
 
-    /// Every ground texture and world model in the client, in the spec's form.
+    /// Every usable ground texture and every world model in the client, in the
+    /// spec's form.
     pub fn assets(&mut self) -> Result<Vec<String>> {
         let files = self.chain.list().context("listing the client's files")?;
-        let mut names: Vec<String> = files
+        let all: HashSet<String> = files.iter().map(|f| asset_path(&f.name)).collect();
+        let mut names: Vec<String> = all
             .iter()
-            .map(|f| asset_path(&f.name))
             .filter(|n| {
-                // `_s` files hold the shine of the texture they are named after.
                 let texture = n.starts_with("tileset/") && n.ends_with(".blp");
-                texture && !n.ends_with("_s.blp") || n.starts_with("world/") && n.ends_with(".m2")
+                texture && !n.ends_with("_s.blp") && all.contains(&shine(n))
+                    || n.starts_with("world/") && n.ends_with(".m2")
             })
+            .cloned()
             .collect();
         names.sort_unstable();
         names.dedup();

@@ -59,6 +59,7 @@ pub enum Feature {
     Noise(Noise),
     Level(Level),
     Paint(Paint),
+    Water(Water),
     Object(Object),
     Scatter(Scatter),
 }
@@ -168,6 +169,59 @@ pub struct Paint {
     pub strength: f64,
 }
 
+/// A lake, river, sea or lava. It fills the ground that is lower than its
+/// surface and leaves the rest dry, so make a hollow first: a hill or ridge
+/// with negative height, or for a river a level with the same points a few
+/// yards lower. Covers the whole map unless `area` or `points` narrow it down;
+/// let those reach into the banks, because water that stops in the open looks
+/// like a wall. Lies on the finished ground, whatever the order, but where two
+/// overlap the later one wins. Scatters keep out of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Water {
+    /// Why it is here, for whoever reads the spec later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "is_water")]
+    pub liquid: Liquid,
+    /// Height of the surface, in yards. Leave it out for an ocean, which is
+    /// always at 0, and with `points`, which have their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// Corners of an area, three or more [x, y] points. Use this or `points`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<Vec<[f64; 2]>>,
+    /// Course of a river: two or more [x, y, z] points, z being the height of
+    /// the surface. It runs evenly from point to point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<[f64; 3]>>,
+    /// Yards across the course, banks included. Only used with `points`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub width: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Liquid {
+    /// Lakes, rivers and swamps, at any height.
+    #[default]
+    Water,
+    /// The sea. Always at height 0, so the land around it has to be higher.
+    Ocean,
+    /// Burns whoever touches it, so routes avoid it.
+    Lava,
+}
+
+impl Liquid {
+    pub fn name(self) -> &'static str {
+        match self {
+            Liquid::Water => "water",
+            Liquid::Ocean => "ocean",
+            Liquid::Lava => "lava",
+        }
+    }
+}
+
 /// A model standing on the ground: a tree, rock, fence and so on. Only .m2
 /// models; whole buildings (.wmo) aren't supported yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -192,7 +246,7 @@ pub struct Object {
 
 /// Fills an area with many models: a forest, bushes, loose rocks. Covers the
 /// whole map unless `area` or `points` narrow it down. Keeps off steep slopes,
-/// roads (levels, and paint strips of two or more points), solid objects and
+/// roads (levels, and paint strips of two or more points), water, solid objects and
 /// the solid things of earlier scatters, so add large rocks before trees.
 /// Each thing has its own id, such as scatter-7/8123.9044, which inspect shows
 /// and which change_feature and remove_features accept. Changing one, or
@@ -240,7 +294,7 @@ pub struct Scatter {
     /// Yards to leave free beside roads and solid objects.
     #[serde(default = "two", skip_serializing_if = "is_two")]
     pub clearance: f64,
-    /// Ids of levels and paint strips it may cover anyway.
+    /// Ids of levels, paint strips and waters it may cover anyway.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_on: Vec<String>,
     /// Same seed, same arrangement. Chosen for you if left out.
@@ -318,6 +372,9 @@ impl Formatter for Layout {
     }
 }
 
+fn is_water(v: &Liquid) -> bool {
+    *v == Liquid::Water
+}
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
@@ -589,6 +646,7 @@ impl Feature {
             Feature::Noise(_) => "noise",
             Feature::Level(_) => "level",
             Feature::Paint(_) => "paint",
+            Feature::Water(_) => "water",
             Feature::Object(_) => "object",
             Feature::Scatter(_) => "scatter",
         }
@@ -659,6 +717,12 @@ impl Feature {
                     "strength must be above 0 and at most 1"
                 );
             }
+            Feature::Water(w) => {
+                numbers.extend(w.height);
+                numbers.extend(w.area.iter().flatten().flatten());
+                numbers.extend(w.points.iter().flatten().flatten());
+                w.validate()?;
+            }
             Feature::Object(o) => {
                 numbers.extend(o.at);
                 numbers.extend([o.facing, o.raise]);
@@ -680,6 +744,43 @@ impl Feature {
                 v.abs() <= 32.0 * TILE,
                 "{v} is outside the world, which ends at 17066 yards"
             );
+        }
+        Ok(())
+    }
+}
+
+impl Water {
+    /// Checks everything but the coordinates.
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.area.is_none() || self.points.is_none(),
+            "use area or points, not both"
+        );
+        if let Some(points) = &self.points {
+            ensure!(
+                self.liquid != Liquid::Ocean,
+                "an ocean is always at height 0, so it can't follow points; use area"
+            );
+            ensure!(points.len() >= 2, "a river needs at least 2 points");
+            ensure!(
+                self.height.is_none(),
+                "use the z of the points instead of height"
+            );
+            return strip(self.width, 0.0);
+        }
+        ensure!(self.width == 0.0, "width only works together with points");
+        let corners = self.area.as_ref().map_or(3, Vec::len);
+        ensure!(corners >= 3, "an area needs at least 3 corners");
+        match self.liquid {
+            Liquid::Ocean => ensure!(
+                self.height.unwrap_or(0.0) == 0.0,
+                "an ocean is always at height 0, because the client has no other; use liquid \
+                 water, or move the ground instead"
+            ),
+            _ => ensure!(
+                self.height.is_some(),
+                "water needs the height of its surface, or points"
+            ),
         }
         Ok(())
     }
@@ -863,6 +964,13 @@ mod tests {
             json!({"kind": "hill", "at": [99999, 0], "height": 5, "radius": 9}),
             json!({"kind": "paint", "texture": "tileset/a.blp", "width": 5}),
             json!({"kind": "object", "model": "world/../a.exe", "at": [0, 0]}),
+            json!({"kind": "water"}),
+            json!({"kind": "water", "height": 5, "width": 9}),
+            json!({"kind": "water", "height": 5, "area": [[0, 0], [9, 9]]}),
+            json!({"kind": "water", "liquid": "ocean", "height": 5}),
+            json!({"kind": "water", "points": [[0, 0, 5]], "width": 9}),
+            json!({"kind": "water", "points": [[0, 0, 5], [9, 0, 4]], "width": 9, "height": 5}),
+            json!({"kind": "water", "points": [[0, 0, 5], [9, 0, 4]]}),
             json!({"kind": "scatter", "models": [], "density": 5}),
             json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 500}),
             json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 5,

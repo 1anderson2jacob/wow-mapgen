@@ -6,7 +6,7 @@
   "base_texture": "tileset/elwynn/elwynngrassbase.blp",
   "light_from_map": 0,
   "area_id": 490,
-  "last_feature": 88,
+  "last_feature": 90,
   "features": {
     "noise-1": {
       "kind": "noise",
@@ -319,7 +319,7 @@
     "paint-42": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[70.1, -167.2]],
       "width": 24.2,
       "edge": 14.5
@@ -327,7 +327,7 @@
     "paint-43": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[2.3, -92.9]],
       "width": 24.8,
       "edge": 14.9
@@ -335,7 +335,7 @@
     "paint-44": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[10.8, 3.4]],
       "width": 20.2,
       "edge": 12.1
@@ -343,7 +343,7 @@
     "paint-45": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-156.5, 23.0]],
       "width": 25.7,
       "edge": 15.4
@@ -351,7 +351,7 @@
     "paint-46": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-254.0, 37.6]],
       "width": 29.5,
       "edge": 17.7
@@ -359,7 +359,7 @@
     "paint-47": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-328.5, 100.1]],
       "width": 18.2,
       "edge": 10.9
@@ -367,7 +367,7 @@
     "paint-48": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-393.6, 6.9]],
       "width": 16.8,
       "edge": 10.1
@@ -375,7 +375,7 @@
     "paint-49": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-463.5, -13.2]],
       "width": 16.4,
       "edge": 9.9
@@ -383,7 +383,7 @@
     "paint-50": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-559.6, -73.3]],
       "width": 27.8,
       "edge": 16.7
@@ -391,7 +391,7 @@
     "paint-51": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-612.1, -176.2]],
       "width": 23.0,
       "edge": 13.8
@@ -399,7 +399,7 @@
     "paint-52": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-639.6, -263.4]],
       "width": 19.9,
       "edge": 11.9
@@ -407,7 +407,7 @@
     "paint-53": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-645.8, -422.3]],
       "width": 27.8,
       "edge": 16.7
@@ -415,7 +415,7 @@
     "paint-54": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-592.2, -458.5]],
       "width": 19.2,
       "edge": 11.5
@@ -423,7 +423,7 @@
     "paint-55": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-505.6, -496.9]],
       "width": 26.7,
       "edge": 16.0
@@ -431,7 +431,7 @@
     "paint-56": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-386.5, -589.2]],
       "width": 21.4,
       "edge": 12.8
@@ -439,7 +439,7 @@
     "paint-57": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-295.1, -671.1]],
       "width": 16.0,
       "edge": 9.6
@@ -447,7 +447,7 @@
     "paint-58": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-193.4, -581.4]],
       "width": 22.6,
       "edge": 13.5
@@ -455,7 +455,7 @@
     "paint-59": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-105.3, -641.2]],
       "width": 17.0,
       "edge": 10.2
@@ -463,7 +463,7 @@
     "paint-60": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-9.0, -531.2]],
       "width": 19.8,
       "edge": 11.9
@@ -471,7 +471,7 @@
     "paint-61": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[-12.3, -443.1]],
       "width": 29.5,
       "edge": 17.7
@@ -479,7 +479,7 @@
     "paint-62": {
       "kind": "paint",
       "note": "Bare mud in a hollow",
-      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "texture": "tileset/wetlands/wetlandsdirtmoss01.blp",
       "points": [[91.3, -403.8]],
       "width": 19.4,
       "edge": 11.7
@@ -677,7 +677,7 @@
       "density": 7.0,
       "spacing": 10.0,
       "clumping": 0.6,
-      "allowed_on": ["level-2", "level-4"],
+      "allowed_on": ["level-2", "level-4", "water-89"],
       "seed": 81
     },
     "scatter-82": {
@@ -707,7 +707,7 @@
       "area": [[200.7, -266.7], [171.0, -209.1], [140.6, -157.6], [123.9, -104.9], [112.7, -47.7], [87.0, 4.7], [39.9, 39.9], [-16.1, 59.8], [-66.6, 79.8], [-111.1, 109.0], [-157.9, 139.3], [-210.7, 158.4], [-266.7, 168.1], [-325.6, 180.8], [-391.1, 197.7], [-460.2, 200.5], [-519.1, 170.5], [-556.2, 110.6], [-576.6, 43.2], [-596.0, -14.0], [-621.1, -62.1], [-643.4, -110.7], [-655.0, -162.6], [-662.9, -214.5], [-679.3, -266.7], [-701.4, -323.9], [-709.4, -385.3], [-689.1, -441.7], [-649.4, -487.7], [-611.2, -531.0], [-582.4, -582.4], [-551.9, -638.3], [-506.6, -682.3], [-447.8, -704.0], [-385.7, -710.7], [-325.6, -714.1], [-266.7, -711.9], [-210.7, -691.7], [-163.4, -652.3], [-123.5, -612.5], [-79.1, -591.6], [-20.5, -587.6], [45.6, -579.0], [102.1, -549.7], [141.0, -502.1], [169.6, -447.4], [195.0, -390.4], [209.6, -329.4], [200.7, -266.7], [17.0, -266.7], [6.9, -302.7], [-10.7, -335.3], [-28.9, -365.2], [-47.4, -393.3], [-69.3, -418.2], [-94.6, -438.8], [-119.6, -458.4], [-142.6, -481.6], [-166.8, -507.8], [-196.4, -529.1], [-231.0, -538.2], [-266.7, -536.2], [-301.4, -530.4], [-335.9, -524.8], [-370.2, -516.5], [-401.8, -500.7], [-428.6, -477.8], [-452.5, -452.5], [-475.9, -427.3], [-496.7, -399.5], [-508.8, -367.0], [-510.1, -331.9], [-506.7, -298.3], [-507.0, -266.7], [-512.6, -234.3], [-516.8, -199.7], [-513.0, -164.7], [-501.2, -131.3], [-485.0, -99.2], [-465.1, -68.3], [-438.6, -42.6], [-404.6, -27.8], [-367.3, -23.7], [-332.0, -23.0], [-299.3, -18.7], [-266.7, -12.2], [-233.0, -10.8], [-200.2, -18.7], [-169.6, -32.4], [-139.8, -46.9], [-109.7, -62.0], [-82.0, -82.0], [-60.2, -108.3], [-42.9, -137.5], [-24.7, -166.5], [-4.0, -196.3], [12.8, -229.9], [17.0, -266.7]],
       "density": 3.0,
       "spacing": 12.0,
-      "allowed_on": ["level-2", "level-4"],
+      "allowed_on": ["level-2", "level-4", "water-89"],
       "seed": 82
     },
     "scatter-83": {
@@ -826,6 +826,18 @@
       "spacing": 2.0,
       "allowed_on": ["level-2", "level-4"],
       "seed": 88
+    },
+    "water-89": {
+      "kind": "water",
+      "note": "Swamp pools, in the hollows",
+      "height": 6.8
+    },
+    "water-90": {
+      "kind": "water",
+      "note": "Lava lake in the crater",
+      "liquid": "lava",
+      "height": 112.2,
+      "area": [[-220.7, -266.7], [-222.3, -254.8], [-226.9, -243.7], [-234.2, -234.2], [-243.7, -226.9], [-254.8, -222.3], [-266.7, -220.7], [-278.6, -222.3], [-289.7, -226.9], [-299.2, -234.2], [-306.5, -243.7], [-311.1, -254.8], [-312.7, -266.7], [-311.1, -278.6], [-306.5, -289.7], [-299.2, -299.2], [-289.7, -306.5], [-278.6, -311.1], [-266.7, -312.7], [-254.8, -311.1], [-243.7, -306.5], [-234.2, -299.2], [-226.9, -289.7], [-222.3, -278.6]]
     }
   }
 }

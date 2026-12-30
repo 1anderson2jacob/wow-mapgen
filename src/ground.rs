@@ -3,8 +3,9 @@
 
 use crate::{
     model::Placed,
-    spec::{MapSpec, TILE, Tile},
+    spec::{Liquid, MapSpec, TILE, Tile},
     terrain::Terrain,
+    water::{Lakes, Source},
 };
 use std::{
     cmp::Reverse,
@@ -13,7 +14,7 @@ use std::{
 };
 
 /// Squares of four triangles along one side of a tile.
-const SQUARES: usize = 128;
+pub const SQUARES: usize = 128;
 pub const SQUARE: f64 = TILE / SQUARES as f64;
 /// Walking cells along one side of a square.
 const FINE: usize = 4;
@@ -22,6 +23,12 @@ const SIDE: usize = SQUARES * FINE;
 pub const CELL: f64 = TILE / SIDE as f64;
 /// Steepest slope a player can walk up, in degrees. Confirmed in the client.
 pub const WALKABLE: f64 = 50.0;
+/// Water deeper than this is swum in, not walked through: three quarters of a
+/// player's height, as in AzerothCore.
+pub const SWIM: f64 = 0.75 * 2.03128;
+/// Normal speeds, in yards per second.
+pub const RUN_SPEED: f64 = 7.0;
+pub const SWIM_SPEED: f64 = 4.722;
 /// Solid parts between these heights above the ground block a player.
 const KNEE: f64 = 0.5;
 pub const HEAD: f64 = 2.0;
@@ -48,7 +55,7 @@ pub fn tile_at(x: f64, y: f64) -> Option<Tile> {
 }
 
 /// Heights at the corners and centres of every square of one tile.
-struct Mesh {
+pub struct Mesh {
     corners: Vec<f64>,
     centres: Vec<f64>,
 }
@@ -56,20 +63,26 @@ struct Mesh {
 #[derive(Clone, Copy, PartialEq)]
 enum Cell {
     Free,
+    /// Water too deep to stand in.
+    Swim,
     Steep,
     Solid,
+    Lava,
 }
 
-/// A connected area a player can walk around in.
+/// A connected area a player can walk and swim around in.
 pub struct Region {
     pub square_yards: f64,
-    /// A spot well inside it.
+    /// How much of that is water to swim in.
+    pub swimming: f64,
+    /// A spot well inside it, on foot if there is one.
     pub inside: [f64; 2],
 }
 
 pub struct Ground {
     tiles: Vec<Tile>,
     meshes: Vec<Mesh>,
+    pub water: Lakes,
     cells: Vec<Cell>,
     /// 1 for the largest region, 0 for blocked cells.
     regions_at: Vec<u32>,
@@ -82,7 +95,9 @@ pub struct Route {
     /// Corners of the path, start and end included.
     pub points: Vec<[f64; 2]>,
     pub yards: f64,
-    /// Stretches that can't be walked. Empty if the route works.
+    /// How much of that is swum.
+    pub swum: f64,
+    /// Stretches that can't be crossed. Empty if the route works.
     pub blocked: Vec<Barrier>,
 }
 
@@ -93,14 +108,17 @@ pub struct Barrier {
     pub steepest: f64,
     /// Indices of objects in the way.
     pub objects: Vec<usize>,
+    /// Ids of lava in the way, and of water if swimming isn't allowed.
+    pub water: Vec<String>,
 }
 
 impl Ground {
     pub fn new(spec: &MapSpec) -> Self {
         let terrain = Terrain::new(spec);
-        let meshes = spec.tiles.iter().map(|&t| Mesh::new(&terrain, t)).collect();
+        let meshes: Vec<Mesh> = spec.tiles.iter().map(|&t| Mesh::new(&terrain, t)).collect();
         Self {
             tiles: spec.tiles.clone(),
+            water: Lakes::new(spec, &meshes),
             meshes,
             cells: vec![],
             regions_at: vec![],
@@ -110,17 +128,19 @@ impl Ground {
     }
 
     /// Works out where players can walk around the objects, and the separate
-    /// regions. Until then, only heights and slopes are known, which is what
+    /// regions. Until then, only heights, slopes and water are known, which is what
     /// placing the objects takes.
     pub fn finish(&mut self, objects: &[Placed]) {
+        let any_lava = self.water.sources.iter().any(|s| s.liquid == Liquid::Lava);
         self.cells = (0..self.tiles.len() * SIDE * SIDE)
             .map(|i| {
                 let [x, y] = self.position(i);
                 let slope = self.slope(x, y).expect("cells lie on tiles");
-                if slope.0 < WALKABLE {
-                    Cell::Free
-                } else {
-                    Cell::Steep
+                match self.depth(x, y) {
+                    _ if any_lava && self.lava_touches(x, y) => Cell::Lava,
+                    Some((depth, _)) if depth > SWIM => Cell::Swim,
+                    _ if slope.0 < WALKABLE => Cell::Free,
+                    _ => Cell::Steep,
                 }
             })
             .collect();
@@ -177,9 +197,12 @@ impl Ground {
                     continue;
                 }
                 let ground = self.height(at[0], at[1]).expect("cells lie on tiles");
-                // Only the part a player's body would hit, standing here.
-                let above_knee = clip(&triangle, ground + KNEE, 1.0);
-                let part = clip(&above_knee, ground + HEAD, -1.0);
+                // Where a player's feet are, standing or swimming here.
+                let depth = self.depth(at[0], at[1]).map_or(0.0, |d| d.0);
+                let feet = ground + (depth - SWIM).max(0.0);
+                // Only the part the body would hit.
+                let above_knee = clip(&triangle, feet + KNEE, 1.0);
+                let part = clip(&above_knee, feet + HEAD, -1.0);
                 if distance_to_shape(&part, at) <= CLEARANCE {
                     cells.push(cell);
                 }
@@ -191,7 +214,7 @@ impl Ground {
         let mut seen = vec![false; self.cells.len()];
         let mut found: Vec<Vec<usize>> = vec![];
         for start in 0..self.cells.len() {
-            if self.cells[start] != Cell::Free || seen[start] {
+            if !self.passable(start, true) || seen[start] {
                 continue;
             }
             seen[start] = true;
@@ -199,7 +222,7 @@ impl Ground {
             let mut next = 0;
             while next < members.len() {
                 for (cell, diagonal) in self.neighbours(members[next]) {
-                    if !diagonal && self.cells[cell] == Cell::Free && !seen[cell] {
+                    if !diagonal && self.passable(cell, true) && !seen[cell] {
                         seen[cell] = true;
                         members.push(cell);
                     }
@@ -235,13 +258,23 @@ impl Ground {
                 sum = [sum[0] + p[0], sum[1] + p[1]];
             }
             let middle = sum.map(|v| v / members.len() as f64);
-            let distance = |c: &usize| flat_distance(self.position(*c), middle);
+            // Any spot on foot is better than any in the water.
+            let distance = |c: &usize| {
+                let swim = if self.cells[*c] == Cell::Swim {
+                    1e6
+                } else {
+                    0.0
+                };
+                flat_distance(self.position(*c), middle) + swim
+            };
+            let swim = members.iter().filter(|c| self.cells[**c] == Cell::Swim);
             let inside = members
                 .iter()
                 .min_by(|a, b| distance(a).total_cmp(&distance(b)))
                 .expect("a region has cells");
             self.regions.push(Region {
                 square_yards: members.len() as f64 * CELL * CELL,
+                swimming: swim.count() as f64 * CELL * CELL,
                 inside: self.position(*inside),
             });
         }
@@ -254,7 +287,8 @@ impl Ground {
         for &member in members {
             let around: Vec<usize> = self.neighbours(member).map(|(cell, _)| cell).collect();
             // Fewer than eight means the edge of the map.
-            if around.len() < 8 || around.iter().any(|c| self.cells[*c] == Cell::Steep) {
+            let open = |c: &usize| matches!(self.cells[*c], Cell::Steep | Cell::Lava);
+            if around.len() < 8 || around.iter().any(open) {
                 return None;
             }
             for object in around.iter().filter_map(|c| self.blockers.get(c)) {
@@ -325,6 +359,59 @@ impl Ground {
         self.triangle(x, y).map(|t| t.0)
     }
 
+    /// Height at one of the 9x9 corners of the squares in a tile's chunk.
+    pub fn corner(&self, tile: Tile, chunk: usize, row: usize, col: usize) -> f64 {
+        let index = self.tiles.iter().position(|t| *t == tile);
+        let mesh = &self.meshes[index.expect("the tile is on the map")];
+        mesh.corner(chunk / 16 * 8 + row, chunk % 16 * 8 + col)
+    }
+
+    /// How deep the water is at a point, and whose it is. None if it is dry.
+    pub fn depth(&self, x: f64, y: f64) -> Option<(f64, &Source)> {
+        let (index, south, east) = self.locate(x, y)?;
+        let (level, source) = self.water.surface(index, south, east)?;
+        let depth = level - self.height(x, y)?;
+        (depth > 0.0).then_some((depth, source))
+    }
+
+    /// Whether there is lava in the middle or at a corner of the cell around a
+    /// point.
+    fn lava_touches(&self, x: f64, y: f64) -> bool {
+        const HALF: f64 = CELL / 2.0;
+        let spots = [
+            (0.0, 0.0),
+            (HALF, HALF),
+            (HALF, -HALF),
+            (-HALF, HALF),
+            (-HALF, -HALF),
+        ];
+        spots.iter().any(|(dx, dy)| {
+            let water = self.depth(x + dx, y + dy);
+            water.is_some_and(|(_, source)| source.liquid == Liquid::Lava)
+        })
+    }
+
+    /// Whether lava keeps players from a point: in it, or within a yard.
+    pub fn burns(&self, x: f64, y: f64) -> bool {
+        self.cell_at(x, y)
+            .is_some_and(|c| self.cells[c] == Cell::Lava)
+    }
+
+    /// Share of the map covered by lava.
+    pub fn lava(&self) -> f64 {
+        let lava = self.cells.iter().filter(|c| **c == Cell::Lava).count();
+        lava as f64 / self.cells.len() as f64
+    }
+
+    /// Whether a player can be in a cell, on foot or, if `swim`, swimming.
+    fn passable(&self, cell: usize, swim: bool) -> bool {
+        match self.cells[cell] {
+            Cell::Free => true,
+            Cell::Swim => swim,
+            _ => false,
+        }
+    }
+
     /// Steepness in degrees, and the compass direction that leads downhill.
     pub fn slope(&self, x: f64, y: f64) -> Option<(f64, &'static str)> {
         let (_, south, east) = self.triangle(x, y)?;
@@ -342,10 +429,9 @@ impl Ground {
         let (s, e) = (south / SQUARE, east / SQUARE);
         let row = (s as usize).min(SQUARES - 1);
         let col = (e as usize).min(SQUARES - 1);
-        let at = |r: usize, c: usize| mesh.corners[r * (SQUARES + 1) + c];
-        let (nw, ne) = (at(row, col), at(row, col + 1));
-        let (sw, se) = (at(row + 1, col), at(row + 1, col + 1));
-        let centre = mesh.centres[row * SQUARES + col];
+        let (nw, ne) = (mesh.corner(row, col), mesh.corner(row, col + 1));
+        let (sw, se) = (mesh.corner(row + 1, col), mesh.corner(row + 1, col + 1));
+        let centre = mesh.centre(row, col);
         // Position from the centre, -0.5 to 0.5 across the square.
         let (ds, de) = (s - row as f64 - 0.5, e - col as f64 - 0.5);
         // Each triangle has one side of the square and the centre as corners.
@@ -387,9 +473,10 @@ impl Ground {
         self.blockers.get(&self.cell_at(x, y)?).copied()
     }
 
-    /// Shortest way on foot between two points, without jumping or dropping
-    /// down. If there is none, the way with the least blocked ground.
-    pub fn route(&self, from: [f64; 2], to: [f64; 2]) -> Result<Route, String> {
+    /// Quickest way between two points, without jumping or dropping down, and
+    /// swimming only if `swim`. If there is none, the way with the least
+    /// blocked ground.
+    pub fn route(&self, from: [f64; 2], to: [f64; 2], swim: bool) -> Result<Route, String> {
         let find = |p: [f64; 2]| {
             self.cell_at(p[0], p[1])
                 .ok_or_else(|| format!("{}, {} is not on the map", p[0], p[1]))
@@ -399,7 +486,7 @@ impl Ground {
         const BLOCKED: f64 = 1000.0;
         let target = self.position(goal);
         let estimate = |c: usize| flat_distance(self.position(c), target) / CELL;
-        let free = |c: usize| self.cells[c] == Cell::Free;
+        let free = |c: usize| self.passable(c, swim);
 
         // A*, with costs in thousandths of a cell so they can be ordered.
         let key = |v: f64| (v * 1000.0) as u64;
@@ -426,8 +513,13 @@ impl Ground {
                 };
                 // A diagonal step past a blocked corner counts as blocked.
                 let clear =
-                    free(next) && free(cell) && (!diagonal || self.corners_free(cell, next));
-                let total = here + step * if clear { 1.0 } else { BLOCKED };
+                    free(next) && free(cell) && (!diagonal || self.corners_free(cell, next, swim));
+                let slowness = match self.cells[next] {
+                    _ if !clear => BLOCKED,
+                    Cell::Swim => RUN_SPEED / SWIM_SPEED,
+                    _ => 1.0,
+                };
+                let total = here + step * slowness;
                 if cost.get(&next).is_none_or(|c| total < *c) {
                     cost.insert(next, total);
                     came.insert(next, cell);
@@ -444,13 +536,22 @@ impl Ground {
         }
         path.reverse();
 
-        let blocked = self.barriers(&path);
+        let blocked = self.barriers(&path, swim);
         let points = if blocked.is_empty() {
             self.straighten(&path)
         } else {
             vec![from, to]
         };
+        let swims = |p: &[f64; 2]| {
+            let cell = self.cell_at(p[0], p[1]);
+            cell.is_some_and(|c| self.cells[c] == Cell::Swim)
+        };
         Ok(Route {
+            swum: points
+                .windows(2)
+                .filter(|p| p.iter().all(swims))
+                .map(|p| flat_distance(p[0], p[1]))
+                .sum(),
             yards: points.windows(2).map(|p| flat_distance(p[0], p[1])).sum(),
             points,
             blocked,
@@ -458,20 +559,17 @@ impl Ground {
     }
 
     /// Whether both cells beside a diagonal step are free.
-    fn corners_free(&self, a: usize, b: usize) -> bool {
+    fn corners_free(&self, a: usize, b: usize, swim: bool) -> bool {
         let ([ax, ay], [bx, by]) = (self.position(a), self.position(b));
-        [(ax, by), (bx, ay)].iter().all(|&(x, y)| {
-            self.cell_at(x, y)
-                .is_some_and(|c| self.cells[c] == Cell::Free)
-        })
+        [(ax, by), (bx, ay)]
+            .iter()
+            .all(|&(x, y)| self.cell_at(x, y).is_some_and(|c| self.passable(c, swim)))
     }
 
-    fn barriers(&self, path: &[usize]) -> Vec<Barrier> {
+    fn barriers(&self, path: &[usize], swim: bool) -> Vec<Barrier> {
         let mut out = vec![];
-        for part in
-            path.chunk_by(|a, b| (self.cells[*a] == Cell::Free) == (self.cells[*b] == Cell::Free))
-        {
-            if self.cells[part[0]] == Cell::Free {
+        for part in path.chunk_by(|a, b| self.passable(*a, swim) == self.passable(*b, swim)) {
+            if self.passable(part[0], swim) {
                 continue;
             }
             let mut objects: Vec<usize> = part
@@ -480,8 +578,20 @@ impl Ground {
                 .collect();
             objects.sort_unstable();
             objects.dedup();
+            let wet = |c: &&usize| matches!(self.cells[**c], Cell::Swim | Cell::Lava);
+            let mut water: Vec<String> = part
+                .iter()
+                .filter(wet)
+                .filter_map(|c| {
+                    let [x, y] = self.position(*c);
+                    self.depth(x, y).map(|(_, source)| source.id.clone())
+                })
+                .collect();
+            water.sort_unstable();
+            water.dedup();
             let steepest = part
                 .iter()
+                .filter(|c| !wet(c))
                 .filter_map(|c| {
                     let [x, y] = self.position(*c);
                     self.slope(x, y).map(|s| s.0)
@@ -492,12 +602,14 @@ impl Ground {
                 to: self.position(part[part.len() - 1]),
                 steepest,
                 objects,
+                water,
             });
         }
         out
     }
 
-    /// Drops every point of a walkable path that a straight line can skip.
+    /// Drops every point of a path that a straight line can skip. Keeps the
+    /// ones where walking turns into swimming.
     fn straighten(&self, path: &[usize]) -> Vec<[f64; 2]> {
         let mut points = vec![self.position(path[0])];
         let mut at = 0;
@@ -520,18 +632,30 @@ impl Ground {
         points
     }
 
+    /// Whether the straight line between two cells is all walked or all swum.
     fn clear_line(&self, a: usize, b: usize) -> bool {
+        let kind = self.cells[a];
         let (a, b) = (self.position(a), self.position(b));
         let steps = (flat_distance(a, b) / CELL * 4.0).ceil();
         (0..=steps as usize).all(|i| {
             let t = i as f64 / steps;
             self.cell_at(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
-                .is_some_and(|c| self.cells[c] == Cell::Free)
+                .is_some_and(|c| self.cells[c] == kind)
         })
     }
 }
 
 impl Mesh {
+    /// Height at a corner of a square, counted from the tile's north-west one.
+    pub fn corner(&self, row: usize, col: usize) -> f64 {
+        self.corners[row * (SQUARES + 1) + col]
+    }
+
+    /// Height in the middle of a square.
+    pub fn centre(&self, row: usize, col: usize) -> f64 {
+        self.centres[row * SQUARES + col]
+    }
+
     fn new(terrain: &Terrain, tile: Tile) -> Self {
         let mut mesh = Self {
             corners: Vec::with_capacity((SQUARES + 1) * (SQUARES + 1)),
@@ -668,7 +792,7 @@ mod tests {
         let split = spec(json!([[31, 32]]), json!([wall()]));
         let g = ground(&split);
         assert_ne!(g.region(-50.0, 266.0), g.region(-480.0, 266.0));
-        let route = g.route(north, south).unwrap();
+        let route = g.route(north, south, true).unwrap();
         assert!(!route.blocked.is_empty());
         let first = &route.blocked[0];
         assert!(first.steepest > WALKABLE && first.from[0] < -240.0 && first.from[0] > -266.0);
@@ -678,10 +802,58 @@ mod tests {
             json!([wall(), {
             "kind": "level", "points": [[-200, 400, 0], [-330, 400, 0]], "width": 12, "edge": 20}]),
         );
-        let route = ground(&joined).route(north, south).unwrap();
+        let route = ground(&joined).route(north, south, true).unwrap();
         assert!(route.blocked.is_empty());
         assert!(route.yards > flat_distance(north, south) + 50.0);
         assert!(route.points.iter().any(|p| (p[1] - 400.0).abs() < 20.0));
+    }
+
+    /// A basin 8 yards deep, 100 yards across at the bottom, on the edge of two
+    /// tiles, with some liquid in it up to 1 yard below the ground around it.
+    fn pond(liquid: &str) -> MapSpec {
+        spec(
+            json!([[31, 32], [32, 32]]),
+            json!([
+                {"kind": "hill", "at": [-266, 0], "height": -8, "radius": 110, "flat_radius": 50},
+                {"kind": "water", "height": -1, "liquid": liquid}
+            ]),
+        )
+    }
+
+    #[test]
+    fn deep_water_is_swum_and_shallow_water_is_walked() {
+        let g = ground(&pond("water"));
+        let (depth, source) = g.depth(-266.0, 0.0).unwrap();
+        assert!((depth - 7.0).abs() < 1e-9 && source.id == "water-2");
+        assert!(g.depth(-100.0, 0.0).is_none());
+        assert!(g.water.warnings.is_empty(), "{:?}", g.water.warnings);
+        assert_eq!(g.regions.len(), 1);
+        assert!(g.regions[0].swimming > 100.0 * 100.0);
+        let [x, y] = g.regions[0].inside;
+        assert!(g.depth(x, y).is_none_or(|d| d.0 <= SWIM));
+
+        // Across is quicker than around only for a swimmer going the long way.
+        let (west, east) = ([-266.0, 105.0], [-266.0, -105.0]);
+        let swum = g.route(west, east, true).unwrap();
+        assert!(swum.blocked.is_empty() && (swum.yards - 210.0).abs() < 4.0);
+        let dry = g.route(west, east, false).unwrap();
+        assert!(dry.blocked.is_empty() && dry.swum == 0.0 && dry.yards > 230.0);
+        for p in &swum.points {
+            assert!(swum.swum > 100.0 && g.region(p[0], p[1]) == Some(1));
+        }
+        let into = g.route(west, [-266.0, 0.0], false).unwrap();
+        assert_eq!(into.blocked[0].water, ["water-2"]);
+    }
+
+    #[test]
+    fn lava_is_in_the_way() {
+        let g = ground(&pond("lava"));
+        assert_eq!(g.region(-266.0, 0.0), Some(0));
+        assert!(g.lava() > 0.02 && g.regions[0].swimming == 0.0);
+        let around = g.route([-266.0, 105.0], [-266.0, -105.0], true).unwrap();
+        assert!(around.blocked.is_empty() && around.yards > 230.0);
+        let into = g.route([-266.0, 105.0], [-266.0, 0.0], true).unwrap();
+        assert_eq!(into.blocked[0].water, ["water-2"]);
     }
 
     #[test]
@@ -689,10 +861,14 @@ mod tests {
         let s = spec(json!([[31, 32], [32, 32]]), json!([]));
         let g = ground(&s);
         assert_eq!(g.regions.len(), 1);
-        let route = g.route([-100.0, 200.0], [-100.0, -200.0]).unwrap();
+        let route = g.route([-100.0, 200.0], [-100.0, -200.0], true).unwrap();
         assert!(route.blocked.is_empty() && (route.yards - 400.0).abs() < 2.0);
         let apart = ground(&spec(json!([[31, 32], [33, 32]]), json!([])));
-        assert!(apart.route([-100.0, 200.0], [-100.0, -800.0]).is_err());
+        assert!(
+            apart
+                .route([-100.0, 200.0], [-100.0, -800.0], true)
+                .is_err()
+        );
     }
 
     #[test]

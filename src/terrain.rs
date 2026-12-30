@@ -26,7 +26,7 @@ impl<'a> Terrain<'a> {
             Feature::Level(l) => along(&l.points, x, y).0 <= l.width / 2.0 + l.edge + radius,
             Feature::Paint(p) => beyond(&p.area, &p.points, p.width, x, y) <= p.edge + radius,
             Feature::Noise(_) => true,
-            Feature::Object(_) | Feature::Scatter(_) => false,
+            Feature::Water(_) | Feature::Object(_) | Feature::Scatter(_) => false,
         };
         let features = self.features.iter().filter(|(_, f)| reaches(f));
         Self {
@@ -116,7 +116,7 @@ fn effect(feature: &Feature, x: f64, y: f64, h: f64) -> f64 {
             (z - h) * falloff(distance, f.width / 2.0, f.width / 2.0 + f.edge)
         }
         Feature::Noise(f) => f.height * noise(x / f.scale, y / f.scale, f.seed.unwrap_or(0)),
-        Feature::Paint(_) | Feature::Object(_) | Feature::Scatter(_) => 0.0,
+        Feature::Paint(_) | Feature::Water(_) | Feature::Object(_) | Feature::Scatter(_) => 0.0,
     }
 }
 

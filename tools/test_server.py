@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Compares what the MCP server says about a map with the files it builds.
 
-usage: test_server.py <wow-mapgen binary> <client folder>
+usage: test_server.py <wow-mapgen binary> <client folder> [<new folder>]
 
-Makes a hilly map with roads, objects and forests in a temporary project, and
-reads the files without using the Rust code. Exits with 1 if they disagree.
+Makes a hilly map with water, roads, objects and forests in a temporary project,
+or in the new folder, which is kept. Reads the files without using the Rust code.
+Exits with 1 if they disagree.
 """
+import contextlib
 import json
 import math
 import os
@@ -22,7 +24,8 @@ import check
 TILE = 1600 / 3
 CHUNK = TILE / 16
 MIDDLE = 32 * TILE
-MAP = "Test"
+# Not "Test", which the client has a map of already.
+MAP = "ServerTest"
 TILES = [[31, 32], [32, 32], [31, 33], [32, 33], [33, 33]]
 GROUND = "tileset/elwynn/"
 MODELS = "world/azeroth/elwynn/passivedoodads/"
@@ -30,6 +33,10 @@ TREES = [MODELS + f"trees/elwynntree{t}.m2" for t in ("canopy01", "canopy02", "m
 ROCK = MODELS + "cliffrocks/elwynncliffrock01.m2"
 BUSH = MODELS + "bush/elwynnbush09.m2"
 ROAD = [[-60, 500], [-120, 260], [-400, -300]]
+
+# Types of liquid in the files, and how deep players can stand.
+NAMES = {2: "ocean", 5: "water", 7: "lava"}
+SWIM = 0.75 * 2.03128
 
 failed = []
 
@@ -87,6 +94,21 @@ class Server:
         return out
 
 
+class Servers:
+    """Several servers that share the points to inspect, since each call works
+    out the whole map again."""
+
+    def __init__(self, count, *arguments):
+        self.all = [Server(*arguments) for _ in range(count)]
+
+    def inspect(self, points):
+        size = -(-len(points) // len(self.all))
+        with ThreadPoolExecutor() as pool:
+            parts = pool.map(lambda s, i: s.inspect(points[i:i + size]),
+                             self.all, range(0, len(points), size))
+            return [text for part in parts for text in part]
+
+
 def features(rng):
     def spot():
         while True:
@@ -99,12 +121,13 @@ def features(rng):
              "radius": rng.uniform(60, 200)} for _ in range(8)]
     out += [
         {"kind": "ridge", "points": [[0, 540], [30, -100], [0, -560]], "height": 80, "width": 70},
-        {"kind": "paint", "texture": GROUND + "elwynnrockbase.blp", "slope": [25, 45]},
+        {"kind": "paint", "texture": GROUND + "elwynnrock2base.blp", "slope": [25, 45]},
         {"kind": "paint", "texture": GROUND + "elwynnflowerbase.blp", "edge": 30,
          "area": [[-300, 200], [-300, -200], [-700, -200], [-500, 200]], "strength": 0.8},
         {"kind": "paint", "texture": GROUND + "elwynncobblestonebase.blp", "points": ROAD,
          "width": 8, "edge": 5},
     ]
+    out += water()
     out += [{"kind": "object", "model": rng.choice(TREES + [ROCK, BUSH]), "at": spot(),
              "facing": rng.uniform(-360, 720), "scale": rng.uniform(0.5, 3)} for _ in range(100)]
     out += [
@@ -117,6 +140,30 @@ def features(rng):
     return out
 
 
+def water():
+    """A sea, a river that runs into it, a lake and a pool of lava."""
+    river = [[-600, 480, 24], [-740, 300, 12], [-900, 260, 0]]
+
+    def course(raise_by):
+        return [[x, y, z + raise_by] for x, y, z in river]
+
+    def around(x, y, size):
+        return [[x - size, y - size], [x - size, y + size], [x + size, y + size], [x + size, y - size]]
+
+    return [
+        {"kind": "level", "points": course(2), "width": 70, "edge": 40},
+        {"kind": "level", "points": [[-1000, 560, -15], [-1000, -560, -15]], "width": 100,
+         "edge": 60},
+        {"kind": "level", "points": course(-4), "width": 10, "edge": 14},
+        {"kind": "level", "points": [[-250, -250, 6]], "width": 120, "edge": 40},
+        {"kind": "level", "points": [[-750, -250, 5]], "width": 60, "edge": 30},
+        {"kind": "water", "liquid": "ocean"},
+        {"kind": "water", "points": river, "width": 45},
+        {"kind": "water", "height": 9, "area": around(-250, -250, 100)},
+        {"kind": "water", "liquid": "lava", "height": 8, "area": around(-750, -250, 60)},
+    ]
+
+
 class Files:
     """The built tiles, decoded."""
 
@@ -124,6 +171,7 @@ class Files:
         # Heights, texture layers and object ids of each chunk, and the placed
         # models by their id, with the position in world coordinates.
         self.heights, self.layers, self.lists, self.models = {}, {}, {}, {}
+        self.water = {}
         for tile in TILES:
             self.read(root, *tile)
 
@@ -139,6 +187,8 @@ class Files:
             path = d[start:d.index(b"\0", start)].decode().replace("\\", "/")
             ids.append(p[1])
             self.models[p[1]] = (path, MIDDLE - p[4], MIDDLE - p[2], p[3], p[6] - 180, p[8] / 1024)
+        for (ix, iy), found in check.read_water(d, c, "ADT").items():
+            self.water[tx, ty, ix, iy] = found
         for i in range(256):
             chunk = check.unpack("I", d, c["MCIN"][0] + 16 * i)[0]
             head = chunk + 8
@@ -176,6 +226,20 @@ class Files:
         f = along / far / 2 + 0.5 if far else 0.5
         return middle * (1 - 2 * far) + 2 * far * (p * (1 - f) + q * f)
 
+    def depth(self, x, y):
+        """The type of water at a point and its depth. (0, 0) if it is dry."""
+        key, south, east = self.locate(x, y)
+        found = self.water.get(key)
+        a, b = east / CHUNK * 8, south / CHUNK * 8
+        col, row = min(int(a), 7), min(int(b), 7)
+        if not found or (row, col) not in found["wet"]:
+            return 0, 0
+        nw, ne, sw, se = (found["levels"][p] for p in check.around(row, col))
+        u, v = a - col, b - row
+        level = (nw * (1 - u) + ne * u) * (1 - v) + (sw * (1 - u) + se * u) * v
+        depth = level - self.height(x, y)
+        return (found["kind"], depth) if depth > 0 else (0, 0)
+
     def textures(self, key, row, col):
         """How much of each texture shows at one of a chunk's 64x64 texels."""
         shares = {}
@@ -201,6 +265,31 @@ def compare_heights(server, files):
     said = [float(re.search(r"ground at (-?[\d.]+)", t)[1]) for t in server.inspect(points)]
     worst = max(abs(z - files.height(*p)) for z, p in zip(said, points))
     return worst < 0.02, f"heights at 1000 points, off by {worst:.3f} yd at most"
+
+
+def compare_water(server, files):
+    """Depth, kind, and whether players swim, wade or burn there."""
+    worst, wrong, seen = 0, 0, dict.fromkeys(NAMES, 0)
+    points, rng = random_points(files, 3), random.Random(4)
+    # The lake and the lava are small, so they get some of their own.
+    for x, y in (-250, -250), (-750, -250):
+        points += [[x + rng.uniform(-80, 80), y + rng.uniform(-80, 80)] for _ in range(300)]
+    for point, text in zip(points, server.inspect(points)):
+        kind, depth = files.depth(*point)
+        said = re.search(r"  (water|ocean|lava) ([\d.]+) yd deep", text)
+        if not said or not kind:
+            # At the very edge, rounding decides.
+            wrong += depth > 0.02 or bool(said and float(said[2]) > 0.02)
+            continue
+        seen[kind] += 1
+        worst = max(worst, abs(float(said[2]) - depth))
+        # Where a river meets the sea, its chunks are stored as water.
+        wrong += said[1] != NAMES[kind] and (said[1], kind) != ("ocean", 5)
+        if " is in the way" not in text and abs(depth - SWIM) > 0.02:
+            wrong += ("players swim here" in text) != (kind != 7 and depth > SWIM)
+            wrong += ("not walkable: lava" in text) != (kind == 7)
+    return (worst < 0.02 and not wrong and min(seen.values()) > 50,
+            f"water at {len(points)} points, {seen} by type, off by {worst:.3f} yd at most, {wrong} wrong")
 
 
 def compare_textures(server, files):
@@ -262,11 +351,14 @@ def build(server, root):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     binary, client = os.path.abspath(sys.argv[1]), sys.argv[2]
     rng = random.Random(5)
-    with tempfile.TemporaryDirectory() as root:
+    if len(sys.argv) == 4:
+        os.mkdir(sys.argv[3])
+    with (contextlib.nullcontext(os.path.abspath(sys.argv[3])) if len(sys.argv) == 4
+          else tempfile.TemporaryDirectory()) as root:
         os.symlink(os.path.dirname(os.path.abspath(__file__)), os.path.join(root, "tools"))
         server = Server(binary, client, root)
         server.ok("create_map", map=MAP, id=901, name="Test", tiles=TILES, base_height=20,
@@ -276,8 +368,8 @@ def main():
         before = build(server, root)
         # These only read, so they can run at the same time, on servers of their own.
         with ThreadPoolExecutor() as pool:
-            work = [pool.submit(lambda f=f: f(Server(binary, client, root), before))
-                    for f in (compare_heights, compare_textures)]
+            work = [pool.submit(lambda f=f: f(Servers(4, binary, client, root), before))
+                    for f in (compare_heights, compare_water, compare_textures)]
             work.append(pool.submit(compare_lists, before, client, binary))
             for w in work:
                 expect(*w.result())
@@ -288,6 +380,9 @@ def main():
                f"{len(things)} scattered things, as the summary says")
         nearest = min(road_distance(m[1], m[2]) for m in things.values())
         expect(nearest >= 6 - 0.01, f"nothing scattered within {nearest:.1f} yd of the road's middle")
+
+        wet = max(before.depth(m[1], m[2])[1] for m in things.values())
+        expect(wet < 0.01, "nothing scattered stands in water")
 
         # Look up some trees in the files, and move one and remove two.
         chosen = rng.sample([m for m in things.values() if "canopy" in m[0]], 20)
@@ -313,6 +408,13 @@ def main():
             ("the same tree twice", "remove_features", {"ids": [ids[3], ids[3]]}),
         ]:
             expect(not server.call(tool, map=MAP, **arguments)[1], f"{tool} refuses {what}")
+        # It has no _s file, so the client draws it bright green.
+        green = GROUND + "elwynnrockbase.blp"
+        said, worked = server.call("add_features", map=MAP,
+                                   features=[{"kind": "paint", "texture": green}])
+        expect(not worked and "_s file" in said, "add_features refuses a texture without shine")
+        listed = server.ok("find_assets", kind="texture", words="elwynnrock")
+        expect("elwynnrock2base.blp" in listed and green not in listed, "find_assets leaves it out")
     sys.exit(bool(failed))
 
 

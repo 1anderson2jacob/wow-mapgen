@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Plants faults in a built map and makes sure that check.py finds each one.
 
-usage: test_check.py <build folder of MapgenTest>
+usage: test_check.py <build folder>
 
+The map needs a tile 31,33, such as MapgenTest and the one test_server.py keeps.
+Water faults are only planted if that tile has both a river or lake and a sea.
 Works on copies in a temporary folder. Exits with 1 if a fault is missed.
 """
 import os
@@ -13,10 +15,10 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+import check
+
 CHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check.py")
-NAME = "MapgenTest"
-FOLDER = f"World/Maps/{NAME}/{NAME}"
-ADT, WDT, WDL = FOLDER + "_31_33.adt", FOLDER + ".wdt", FOLDER + ".wdl"
+ADT, WDT, WDL = "_31_33.adt", ".wdt", ".wdl"
 DBC = "DBFilesClient/Map.dbc"
 # Offsets into a chunk's header.
 LAYERS, REFS, OFS_HEIGHTS, OFS_NORMALS, OFS_LAYERS, GRASS, POSITION = (
@@ -116,6 +118,72 @@ def duplicate_map_id(d):
     put(d, 20 + 135 * 264, 0)
 
 
+def waters(d, kind):
+    """Where each chunk's water of one type is described, and where all offsets
+    start."""
+    start = d.index(b"O2HM") + 8
+    chunks = [start + get(d, start + 12 * i) for i in range(256) if get(d, start + 12 * i + 4)]
+    return [at for at in chunks if get(d, at, "H") == kind], start
+
+
+def water_corners(d):
+    """Where the heights of each river or lake start, and how many there are."""
+    found, start = waters(d, 5)
+    return [(start + get(d, at + 20), (d[at + 14] + 1) * (d[at + 15] + 1)) for at in found]
+
+
+def water_format(d):
+    put(d, waters(d, 5)[0][0] + 2, 2, "H")
+
+
+def water_past_chunk(d):
+    d[waters(d, 5)[0][0] + 12] = 8
+
+
+def water_on_dry_land(d):
+    found, start = waters(d, 5)
+    for at in found:
+        for field in (4, 8):
+            put(d, at + field, get(d, at + field, "f") - 9, "f")
+    for at, count in water_corners(d):
+        for k in range(at, at + 4 * count, 4):
+            put(d, k, get(d, k, "f") - 9, "f")
+
+
+def water_gap(d):
+    """Lifts every other chunk's water by a yard."""
+    for at in waters(d, 5)[0][::2]:
+        for field in (4, 8):
+            put(d, at + field, get(d, at + field, "f") + 1, "f")
+    for at, count in water_corners(d)[::2]:
+        for k in range(at, at + 4 * count, 4):
+            put(d, k, get(d, k, "f") + 1, "f")
+
+
+def water_depth(d):
+    for at, count in water_corners(d):
+        for k in range(at + 4 * count, at + 5 * count):
+            d[k] ^= 0xFF
+
+
+def ocean_not_at_zero(d):
+    for field in (4, 8):
+        put(d, waters(d, 2)[0][0] + field, 3, "f")
+
+
+def fishing_on_land(d):
+    start = d.index(b"O2HM") + 8
+    for i in range(256):
+        if get(d, start + 12 * i + 4):
+            put(d, start + get(d, start + 12 * i + 8), 2 ** 64 - 1, "Q")
+
+
+def water_not_found(d):
+    put(d, d.index(b"RDHM") + 8 + 0x28, 0)
+
+
+WATER_FAULTS = [water_format, water_past_chunk, water_on_dry_land, water_gap, water_depth,
+                ocean_not_at_zero, fishing_on_land, water_not_found]
 FAULTS = [
     (ADT, [height_seam, normals_byte_order, objects_not_listed, bad_offset, missing_texture,
            forward_slash, chunk_position, grass_of_wrong_layer, grass_of_missing_layer, cut_short]),
@@ -125,7 +193,9 @@ FAULTS = [
 ]
 
 
-def try_fault(source, file, fault):
+def try_fault(source, name, file, fault):
+    if not file.startswith("DB"):
+        file = f"World/Maps/{name}/{name}{file}"
     with tempfile.TemporaryDirectory() as folder:
         work = os.path.join(folder, "map")
         shutil.copytree(source, work)
@@ -136,7 +206,7 @@ def try_fault(source, file, fault):
             fault(data)
             with open(path, "wb") as f:
                 f.write(data)
-        r = subprocess.run([sys.executable, CHECK, work, NAME], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, CHECK, work, name], capture_output=True, text=True)
     found = [line for line in r.stdout.splitlines() if line.startswith("ERROR")]
     # Crashing is not the same as finding something.
     return r.returncode == 1 and bool(found), (found or [r.stderr[-200:]])[0]
@@ -146,12 +216,18 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     source = sys.argv[1]
-    if try_fault(source, ADT, None)[0]:
+    name = os.listdir(os.path.join(source, "World", "Maps"))[0]
+    if try_fault(source, name, ADT, None)[0]:
         sys.exit("the map has errors before any fault is planted")
-    jobs = [(source, file, fault) for file, faults in FAULTS for fault in faults]
+    d = check.read(source, "World", "Maps", name, name + ADT)
+    kinds = {w["kind"] for w in check.read_water(d, check.chunks(d, ADT), ADT).values()}
+    faults = FAULTS + [(ADT, WATER_FAULTS)] * ({2, 5} <= kinds)
+    if len(faults) == len(FAULTS):
+        print("no river or lake and sea on this tile, so no water faults are planted")
+    jobs = [(source, name, file, fault) for file, some in faults for fault in some]
     with ThreadPoolExecutor(6) as pool:
         results = list(pool.map(lambda job: try_fault(*job), jobs))
-    for (_, _, fault), (caught, message) in zip(jobs, results):
+    for (*_, fault), (caught, message) in zip(jobs, results):
         print("caught" if caught else "MISSED", fault.__name__, "|", message[:110])
     sys.exit(not all(caught for caught, _ in results))
 

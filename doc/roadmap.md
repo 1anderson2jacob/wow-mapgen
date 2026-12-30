@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 29, 2026 · updated after building 2a. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Dec 29, 2026 · updated after building 2c. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -32,6 +32,7 @@ These took testing to find out, so don't assume otherwise without a new test.
 
 - Players can't walk up slopes steeper than about 50°. On the test ridge, the user stopped where the ground goes from 43–45° to 53° (29 Dec 2026).
 - A map without a map-wide row in `Light.dbc` shows a bright green haze. Copying another map's row fixes it (confirmed in game).
+- A ground texture without its `_s.blp` file shows as bright green, unless the client's `specular` setting is 0 (confirmed in game, 29 Dec 2026).
 - `Map.dbc` exists only in the locale archives, so the patch must be `Data/enUS/patch-enUS-4.MPQ` to outrank the stock ones.
 
 **Map files**
@@ -43,8 +44,17 @@ These took testing to find out, so don't assume otherwise without a new test.
 - Grass: each texture layer names a row in `GroundEffectTexture.dbc`, and the chunk header (0x40, two bits per cell) says which layer counts in each of 8x8 cells. On stock tiles that is the layer that shows most, wherever one clearly does. No client table links textures to grass, so ours is counted from all stock maps.
 - The chunk header also has a bit per cell to turn grass off (0x50). Stock maps use it on about 2% of cells, mostly roads and rock. We don't set it.
 
+**Water** (measured on all 3,606 tiles of the four stock continents)
+
+- Oceans store no height, and all 432,819 ocean chunks checked are at 0. Lakes and rivers are type 5 and store a height for every corner. Lava is type 7. No stock ground has slime.
+- A chunk without the attributes block is deep sea, where swimmers tire and drown. We always write one, so ours never is.
+- The byte that darkens water is 1.722 per yard of depth for oceans and 8.971 for lakes and rivers. Fish are where all four corners of a square are at least a yard deep.
+- Stock chunks almost never hold two liquids, and AzerothCore only reads the first.
+
 **AzerothCore**
 
+- Players swim where water is deeper than 0.75 of their height, about 1.5 yards. Lava burns.
+- Its extractor lets the shared archives outrank the locale ones, unlike the client. A map with the folder name of a stock one, such as `Test`, comes out as the stock one.
 - Its pathing data allows slopes up to 60°, so creatures may cross some that players can't.
 - After any change to ground or objects, the server needs new files for that map as well as the client patch. Run `map_extractor` and `vmap4_extractor` on a client with the patch installed, then `vmap4_assembler`, then `mmaps_generator <map id> --config <mmaps-config.yaml>`. Copy the map's files from `maps`, `vmaps` and `mmaps` into the server's data folder.
 - A new map id also needs a row in the server's own `dbc/Map.dbc`. The client patch holds one map, so keep the rows of the others when adding it.
@@ -73,7 +83,7 @@ You write something like "a wooded valley with a lake and a small village", and 
 | --- | --- | --- |
 | **2a Forests and ground cover** **[impl]** | One spec entry fills an area with trees, rocks or bushes at a given density, keeping off roads and steep slopes. The client's own grass is turned on. | Hundreds of objects come from one entry. Moving or removing one tree leaves the rest in place. |
 | **2b Revisions and undo** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
-| **2c Water** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
+| **2c Water** **[impl]** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
 | **2d Buildings** | WMO buildings, with their doors, floors and stairs. Bridges become possible. | A player can walk into a building the agent placed, and `find_route` gives the same way in. |
 
 2d is the hardest step: the walkability check knows only one ground height per spot, and buildings have several floors.
@@ -115,7 +125,8 @@ The largest risk is quality: a map can pass every check and still look empty or 
 
 **Open questions**
 
-- [ ] Should 2c (water) come before 2b (undo)? Claude suggested it after the volcano map, whose swamp is dry and whose lava is only painted ground.
+- [ ] Should there be deep sea that tires swimmers, to keep players from the edge of the map?
+- [x] Should 2c (water) come before 2b (undo)? Yes (the user, 29 Dec 2026).
 - [ ] Should a map have different sky, fog, zone names and music in different places? The whole map shares one of each today.
 - [ ] Web viewer or Noggit fork?
 - [ ] Does a "complete map" include creatures, NPCs and quests? They live in AzerothCore's database, not in the map files, so they would be separate work.
@@ -135,7 +146,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (next), 2c water, 2d buildings.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (next), 2d buildings.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

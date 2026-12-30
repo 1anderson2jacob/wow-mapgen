@@ -9,6 +9,7 @@ mod scatter;
 mod server;
 mod spec;
 mod terrain;
+mod water;
 mod wdl;
 mod wdt;
 
