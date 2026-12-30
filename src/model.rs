@@ -32,6 +32,14 @@ const BOUNDS: usize = 0xA0;
 const SOLID_INDICES: usize = 0xD8;
 const SOLID_VERTICES: usize = 0xE0;
 
+/// The client sorts models by their longest side on the map, in yards, and shows
+/// those of the smallest class only up to 30 yards from the camera.
+const TINY: f64 = 1.0;
+/// Things at least this long are made a bit larger, so that they aren't in that
+/// class: up to `SEEN`, which is just enough. For smaller ones it would show.
+const NEARLY: f64 = 0.9;
+const SEEN: f64 = 1.03;
+
 impl Model {
     pub fn new(bounds: [Point; 2], solid: Vec<[Point; 3]>) -> Self {
         let mut foot: Option<[[f64; 2]; 2]> = None;
@@ -69,6 +77,29 @@ impl Model {
     pub fn radius(&self) -> f64 {
         let corners = self.foot.iter().flatten().flatten();
         corners.fold(0.0, |r, v| r.max(v.abs()))
+    }
+
+    /// Yards along its longest side.
+    pub fn longest(&self) -> f64 {
+        let [lo, hi] = self.bounds;
+        (0..3).map(|i| hi[i] - lo[i]).fold(0.0, f64::max)
+    }
+
+    /// Whether the game shows it only within 30 yards of the camera, even though
+    /// `seen_scale` helps where it can.
+    pub fn is_tiny(&self, scale: f64) -> bool {
+        self.longest() * self.seen_scale(scale) <= TINY
+    }
+
+    /// The scale to give it on the map: the same, unless a bit more keeps it from
+    /// vanishing 30 yards from the camera.
+    pub fn seen_scale(&self, scale: f64) -> f64 {
+        let size = self.longest() * scale;
+        if (NEARLY..SEEN).contains(&size) {
+            scale * SEEN / size
+        } else {
+            scale
+        }
     }
 
     pub fn parse(data: &[u8]) -> Result<Self> {
@@ -329,6 +360,19 @@ impl Placed<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_things_grow_a_bit_so_that_they_show_from_afar() {
+        // The barrel that the user could only see from close by.
+        let barrel = Model::new([[-0.43, -0.47, 0.0], [0.43, 0.52, 0.992]], vec![]);
+        let size = |scale: f64| barrel.longest() * barrel.seen_scale(scale);
+        assert!((size(1.0) - SEEN).abs() < 1e-9 && !barrel.is_tiny(1.0));
+        assert!((size(0.95) - SEEN).abs() < 1e-9);
+        // What is large enough stays, and so does what would have to grow a lot.
+        assert_eq!(barrel.seen_scale(1.05), 1.05);
+        assert_eq!(barrel.seen_scale(0.5), 0.5);
+        assert!(barrel.is_tiny(0.5));
+    }
 
     #[test]
     fn facing_turns_the_front_counterclockwise_from_north() {

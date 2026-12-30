@@ -1,0 +1,98 @@
+world/wmo/azeroth/buildings/keepwall/keepbridge01.wmo	46.0	8.0	whole	11.6
+world/wmo/azeroth/collidable doodads/duskwood/chasmbridge/duskwoodchasmbridge.wmo	38.5	13.5	whole	26.7
+world/wmo/azeroth/collidable doodads/duskwood/chasmbridge/duskwoodchasmbridgelong.wmo	94.5	9.5	whole	26.5
+world/wmo/azeroth/collidable doodads/duskwood/coveredbridge/duskwoodcoveredbridge.wmo	64.0	13.5	whole	26.7
+world/wmo/azeroth/collidable doodads/elwynn/elwynnlakebridge/elwynnlakebridge.wmo	125.5	23.0	whole	17.6
+world/wmo/azeroth/collidable doodads/elwynn/footbridge/elwynnfootbridge.wmo	26.0	6.0	whole	
+world/wmo/azeroth/collidable doodads/elwynn/lionbridge/elwynnlionbridge.wmo	55.5	16.0	whole	12.6
+world/wmo/azeroth/collidable doodads/elwynn/valleyofheroesbridge/herobridge.wmo	178.0	33.5	whole	81.4
+world/wmo/azeroth/collidable doodads/elwynn/widebridge/elwynnwidebridge.wmo	26.0	8.5	whole	8.1
+world/wmo/azeroth/collidable doodads/ironforge/footbridge/ironfootbridge.wmo	26.0	6.0	whole	
+world/wmo/azeroth/collidable doodads/ironforge/ironforgeropebridge01/ironforgeropebridge01.wmo	69.5	8.0	whole	15.6
+world/wmo/azeroth/collidable doodads/ironforge/stonebridge/ironstonebridge.wmo	52.0	14.0	whole	
+world/wmo/azeroth/collidable doodads/pvp/bridges/pvp_bridge01.wmo	117.5	16.5	whole	55.5
+world/wmo/azeroth/collidable doodads/pvp/bridges/pvp_bridge02.wmo	117.5	16.5	whole	48.8
+world/wmo/azeroth/collidable doodads/redridge/redridgedamagedbridge/redridgedamagedbridge.wmo	128.0	26.0	whole	22.7
+world/wmo/azeroth/collidable doodads/redridge/redridgefootbridge/redridgefootbridge.wmo	59.0	6.5	whole	13.9
+world/wmo/azeroth/collidable doodads/stranglethorn/ropebridge/ropebridge.wmo	99.5	5.5	whole	
+world/wmo/azeroth/collidable doodads/stranglethorn/ropebridge/ropebridgeshort.wmo	69.5	5.5	whole	
+world/wmo/azeroth/collidable doodads/stranglethorn/ropebridge/ropebridgesmall.wmo	69.0	4.0	whole	
+world/wmo/azeroth/collidable doodads/swampofsorrows/bridgestranglethorn/bridgestranglethorn.wmo	31.0	6.5	whole	
+world/wmo/azeroth/collidable doodads/swampofsorrows/swampbridge01/swampbridge01.wmo	29.5	4.5	whole	
+world/wmo/dungeon/ol_auchindoun/bridge/auchindoun_bridge.wmo	143.0	20.0	whole	
+world/wmo/dungeon/ulduar/ulduar_bridge01.wmo	157.5	31.5	whole	12.8
+world/wmo/exterior_designers/howlingfjord/ed_zuldrakbridge.wmo	99.5	20.5	whole	67.9
+world/wmo/kalimdor/buildings/trollbridge/trollbridge.wmo	73.0	8.0	whole	10.7
+world/wmo/kalimdor/collidabledoodads/darkshore/bridge/darkshorebridge/brian/darkshorebridge01.wmo	40.5	13.5	whole	
+world/wmo/kalimdor/collidabledoodads/darkshore/bridge/darkshorebridge/brian/darkshorebridge02.wmo	40.0	14.0	whole	
+world/wmo/kalimdor/collidabledoodads/darkshore/bridge/darkshorebridge/brian/darkshorebridge03.wmo	29.5	6.5	whole	
+world/wmo/kalimdor/collidabledoodads/darkshore/bridge/darkshorebridge/brian/darkshorebridge04.wmo	14.0	11.5	whole	16.9
+world/wmo/kalimdor/collidabledoodads/durotar/durotarbridge/durotarbridge01.wmo	71.1	5.5	whole	
+world/wmo/kalimdor/collidabledoodads/dustwallowmarsh/dustwallowfootbridge/dustwallowfootbridge.wmo	26.0	6.5	whole	
+world/wmo/kalimdor/collidabledoodads/feralas/feralasstonebridge/feralasstonebridge01.wmo	70.5	10.0	whole	
+world/wmo/kalimdor/collidabledoodads/kalidar/kalidarbridge/kalidarbridge01.wmo	29.5	6.5	whole	
+world/wmo/kalimdor/collidabledoodads/moonglade/bridge/moongladebridge.wmo	29.5	6.5	whole	
+world/wmo/kalimdor/collidabledoodads/mulgore/crossroadsbridge/crossroadsbridge.wmo	68.0	15.5	whole	
+world/wmo/kalimdor/collidabledoodads/mulgore/taurenbridge01/taurenbridge01.wmo	91.1	6.5	whole	
+world/wmo/kalimdor/collidabledoodads/orcbridge/orcbridge.wmo	71.5	11.0	whole	
+world/wmo/kalimdor/collidabledoodads/thousandneedles/bridge/1000needlesbridge.wmo	91.1	6.5	whole	
+world/wmo/kalimdor/collidabledoodads/winterspring/bridges/winterspringrockbridge.wmo	173.0	38.5	whole	37.3
+world/wmo/kalimdor/desolace/desolacebridge/desolacebridge01.wmo	51.0	7.0	whole	16.9
+world/wmo/kalimdor/desolace/rockbrodge/desolacerockbridge.wmo	77.1	17.0	whole	17.6
+world/wmo/kalimdor/netherbridges/goblin_netherbridge01.wmo	144.5	33.5	whole	8.9
+world/wmo/kalimdor/netherbridges/netherbridge01.wmo	194.5	21.0	whole	86.5
+world/wmo/kalimdor/netherbridges/netherbridge02.wmo	155.5	21.0	whole	86.4
+world/wmo/kalimdor/netherbridges/netherbridge03.wmo	247.5	23.0	whole	86.3
+world/wmo/kalimdor/netherbridges/netherbridge04.wmo	138.0	20.0	whole	86.5
+world/wmo/kalimdor/netherbridges/netherbridge05.wmo	131.5	19.5	whole	86.5
+world/wmo/kalimdor/netherbridges/netherbridge06.wmo	102.0	17.0	whole	86.4
+world/wmo/kalimdor/netherbridges/netherbridge07.wmo	180.0	21.0	whole	86.5
+world/wmo/kalimdor/silvermyst/bridge/silvermyst_bridge.wmo	25.7	7.5	whole	
+world/wmo/khazmodan/buildings/thandolspan_bridge/thandolspan.wmo	201.5	26.5	whole	112.7
+world/wmo/khazmodan/collidabledoodads/wetlandsfootbridge/wetlandsfootbridge01.wmo	26.0	6.0	whole	
+world/wmo/lorderon/buildings/eversong/footbridge/eversong_footbridge.wmo	48.0	10.5	whole	
+world/wmo/lorderon/buildings/ghostlands/footbridge/ghostlands_footbridge.wmo	48.0	10.5	whole	
+world/wmo/lorderon/buildings/silvermoon/bloodelf_bridge/be_archbridge01.wmo	101.0	16.5	whole	9.8
+world/wmo/lorderon/buildings/silvermoon/bloodelf_bridge/be_sunstriderbridge.wmo	101.0	17.0	whole	
+world/wmo/lorderon/buildings/wetlands/bridgebigwhite/bridgebigwhite.wmo	128.0	26.5	whole	22.7
+world/wmo/lorderon/collidabledoodads/arathihighlands/bridge/arathistonebridge01.wmo	23.5	4.0	whole	
+world/wmo/lorderon/collidabledoodads/arathihighlands/bridge/arathistonebridge02.wmo	38.5	11.5	whole	
+world/wmo/lorderon/collidabledoodads/arathihighlands/bridge/arathistonebridge03.wmo	38.0	12.0	whole	
+world/wmo/lorderon/collidabledoodads/plaguelandbridge/plaguelandsbridge.wmo	55.5	16.0	whole	19.1
+world/wmo/northrend/battleground/nd_bg_orcbridge.wmo	63.0	29.5	whole	26.1
+world/wmo/northrend/buildings/goblin/nd_goblin_bridge.wmo	62.5	27.0	whole	
+world/wmo/northrend/buildings/human/nd_human_boreanalliancetown_barracks/nd_human_borean_bridge.wmo	25.0	7.0	whole	
+world/wmo/northrend/buildings/human/nd_human_footbridge/nd_human_footbridge.wmo	26.0	6.0	whole	
+world/wmo/northrend/buildings/icetroll/nd_trollbridge01.wmo	318.6	25.0	whole	43.8
+world/wmo/northrend/buildings/irondwarf/nd_irondwarf_bridge/nd_irondwarf_bridge.wmo	51.0	11.5	whole	
+world/wmo/northrend/buildings/tuskarr/nd_tuskarr_bridge_01/nd_tuskarr_bridge_01.wmo	28.0	9.0	whole	
+world/wmo/northrend/buildings/wintertauren/nd_wintertauren_bridge_01.wmo	98.8	9.0	whole	
+world/wmo/northrend/dragonblight/bridge/nd_chasmbridgesmall01.wmo	38.5	13.5	whole	
+world/wmo/northrend/grizzlyhills/bridges/grizzlyhills_logbridge01.wmo	51.0	7.0	whole	16.9
+world/wmo/northrend/grizzlyhills/bridges/grizzlyhills_tunnelbridge.wmo	115.5	8.5	whole	
+world/wmo/northrend/howlingfjord/bridges/howlingbridge01.wmo	84.5	6.0	whole	
+world/wmo/northrend/howlingfjord/bridges/howlingbridge02.wmo	116.0	9.0	whole	
+world/wmo/northrend/howlingfjord/bridges/howlingbridge03.wmo	75.0	13.5	whole	24.2
+world/wmo/northrend/vrykulbuildings/vr_bridge_01.wmo	316.5	10.5	whole	98.4
+world/wmo/northrend/vrykulbuildings/vr_footbridge_01.wmo	27.0	10.0	whole	7.6
+world/wmo/northrend/wintergrasp/wg_bridge01.wmo	63.5	20.0	whole	12.1
+world/wmo/northrend/wintergrasp/wg_bridge01d.wmo	57.0	24.5	broken	
+world/wmo/northrend/wintergrasp/wg_bridge02.wmo	156.5	31.0	whole	53.0
+world/wmo/northrend/wintergrasp/wg_bridge02c.wmo	156.5	31.0	whole	53.0
+world/wmo/northrend/wintergrasp/wg_bridge02d.wmo	156.5	8.0	broken	
+world/wmo/outland/ancorcbuildings/ao_bridgearch01.wmo	64.0	18.5	whole	7.8
+world/wmo/outland/ancorcbuildings/ao_bridgelong01.wmo	89.0	8.0	whole	11.2
+world/wmo/outland/ancorcbuildings/ao_bridgelong02.wmo	88.5	9.5	whole	12.2
+world/wmo/outland/ancorcbuildings/ao_bridgelong03.wmo	208.0	9.0	whole	
+world/wmo/outland/ancorcbuildings/ao_bridgewalkwaylong01.wmo	84.0	8.0	whole	
+world/wmo/outland/ancorcbuildings/ao_bridgewalkwayshort01.wmo	61.0	6.0	whole	9.1
+world/wmo/outland/ancorcbuildings/ao_footbridge01.wmo	26.0	8.0	whole	
+world/wmo/outland/bladesedge/bridge/bladesedgerockbridge02.wmo	351.1	74.5	whole	79.1
+world/wmo/outland/draenibuildings/draenei_bridge01.wmo	63.5	14.5	whole	
+world/wmo/outland/draenibuildings/draenei_bridge02.wmo	63.5	14.5	whole	
+world/wmo/outland/draenibuildings/draenei_bridge03.wmo	63.5	14.5	whole	
+world/wmo/outland/neterstorm/bridges/goblin_bridgesmall01.wmo	34.5	7.5	whole	
+world/wmo/outland/neterstorm/bridges/netherstorm_goblinbridge_01.wmo	26.1	11.5	whole	15.6
+world/wmo/outland/neterstorm/bridges/netherstorm_goblinbridge_02.wmo	34.9	12.0	whole	8.5
+world/wmo/outland/terokkar/terokkar_draenei_bridge01.wmo	25.5	7.5	whole	
+world/wmo/outland/zangar/bridge/zangartreebridge01.wmo	100.1	13.5	whole	43.1

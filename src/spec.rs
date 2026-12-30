@@ -238,6 +238,8 @@ pub struct Object {
     /// Where its front points, in degrees counterclockwise: 0 north, 90 west.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub facing: f64,
+    /// The game hides things under a yard in size beyond 30 yards from the camera,
+    /// so those of 0.9 yards and up are made a bit larger by themselves.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub scale: f64,
     /// Id of the building that it stands on, instead of on the ground. It then
@@ -258,7 +260,7 @@ pub struct Object {
 /// level at least as wide, added first. A warning says where the ground doesn't
 /// fit. Scatters keep off it. Routes lead through its doorways and up its
 /// stairs. Objects and other buildings can stand on its floors. Buildings can't
-/// be scaled.
+/// be scaled. A bridge goes `between` two points on its banks and needs no level.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Building {
@@ -267,8 +269,18 @@ pub struct Building {
     pub note: Option<String>,
     /// Building path in the client, ending in .wmo. find_assets lists them.
     pub model: String,
-    /// [x, y] of the building's origin, which may not be in its middle.
-    pub at: [f64; 2],
+    /// [x, y] of the building's origin, which may not be in its middle. Needed,
+    /// except for a bridge with `between`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
+    /// For a bridge, instead of `at` and `facing`: a point [x, y] on each bank,
+    /// where its two ends should be. The tool turns it that way, sets its ends
+    /// on the ground there and tilts it by up to 5 degrees if one bank is
+    /// higher. find_assets says how long each bridge is. If the points are
+    /// farther apart or closer than that, it goes in the middle between them, and
+    /// a warning lists bridges that fit. Swap the points to turn it round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub between: Option<[[f64; 2]; 2]>,
     /// Where its front points, in degrees counterclockwise: 0 north, 90 west.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub facing: f64,
@@ -280,8 +292,8 @@ pub struct Building {
     /// building's origin. inspect shows it for each floor. Only used with `on`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
-    /// Yards above its usual height over the ground or floor. Negative sinks it
-    /// in.
+    /// Yards above its usual height over the ground or floor, or for a bridge
+    /// with `between`, above the ground at its ends. Negative sinks it in.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub raise: f64,
     /// Name of a furniture set to add to what is always there. find_assets
@@ -334,7 +346,8 @@ pub struct Scatter {
     /// 0 spreads things evenly, 1 makes thickets and clearings.
     #[serde(default = "half", skip_serializing_if = "is_half")]
     pub clumping: f64,
-    /// Smallest and largest scale.
+    /// Smallest and largest scale. Things of 0.9 to 1 yards are made a bit larger,
+    /// as objects are.
     #[serde(default = "usual_scale", skip_serializing_if = "is_usual_scale")]
     pub scale: [f64; 2],
     /// Yards above the ground. Negative sinks things in. On slopes, solid
@@ -629,12 +642,14 @@ impl MapSpec {
         let Some(Feature::Building(new)) = self.features.get(id) else {
             return;
         };
-        let new = new.clone();
-        let place = |b: &Building| (b.at, b.facing, b.lean_front, b.lean_right);
-        if place(old) == place(&new) {
+        let place = |b: &Building| Some((b.middle()?, b.way(), [b.lean_front, b.lean_right]));
+        let (Some(from), Some(to)) = (place(old), place(new)) else {
+            return;
+        };
+        if from == to {
             return;
         }
-        let turn = |b: &Building| Turn::new(b.facing, [b.lean_front, b.lean_right]);
+        let turn = |(_, facing, lean)| Turn::new(facing, lean);
         // A thousandth of a yard, so that no long fractions end up in the file.
         let round = |v: f64| (v * 1000.0).round() / 1000.0;
         for id in self.standing_on(id) {
@@ -642,16 +657,21 @@ impl MapSpec {
             let before = feature.clone();
             let (at, facing, height) = match feature {
                 Feature::Object(o) => (&mut o.at, &mut o.facing, &mut o.height),
-                Feature::Building(b) => (&mut b.at, &mut b.facing, &mut b.height),
+                Feature::Building(Building {
+                    at: Some(at),
+                    facing,
+                    height,
+                    ..
+                }) => (at, facing, height),
                 _ => continue,
             };
             let up = height.unwrap_or(0.0);
-            let p = [at[0] - old.at[0], at[1] - old.at[1], up];
-            let p = turn(&new).apply(turn(old).undo(p));
-            *at = [round(new.at[0] + p[0]), round(new.at[1] + p[1])];
+            let p = [at[0] - from.0[0], at[1] - from.0[1], up];
+            let p = turn(to).apply(turn(from).undo(p));
+            *at = [round(to.0[0] + p[0]), round(to.0[1] + p[1])];
             *height = Some(round(p[2]));
-            if new.facing != old.facing {
-                *facing = round((*facing + new.facing - old.facing).rem_euclid(360.0));
+            if to.1 != from.1 {
+                *facing = round((*facing + to.1 - from.1).rem_euclid(360.0));
             }
             moved.push(id.clone());
             if let Feature::Building(before) = before {
@@ -693,6 +713,19 @@ impl MapSpec {
         // Going from one to the next would never end if they stood in a circle.
         self.check_standing()?;
         let mut moved = vec![];
+        if let (Feature::Building(old), Feature::Building(new)) = (&old, &self.features[id]) {
+            // Only the ground tells where a bridge's origin ends up.
+            let left = self.standing_on(id);
+            ensure!(
+                old.between.is_some() == new.between.is_some() || left.is_empty(),
+                "{id} can't go from at to between or back while {} on it, because that wouldn't \
+                 move along; remove it first and add it again after",
+                match &left[..] {
+                    [one] => format!("{one} stands"),
+                    more => format!("{} stand", more.join(", ")),
+                }
+            );
+        }
         if let Feature::Building(old) = old {
             self.carry(id, &old, &mut moved);
         }
@@ -900,8 +933,10 @@ impl Feature {
                 check_scale(o.scale)?;
             }
             Feature::Building(b) => {
-                numbers.extend(b.at);
+                numbers.extend(b.at.into_iter().flatten());
+                numbers.extend(b.between.into_iter().flatten().flatten());
                 numbers.extend([b.facing, b.raise]);
+                b.check_place()?;
                 numbers.extend(b.height);
                 check_floor(&b.on, b.height)?;
                 ensure!(
@@ -935,6 +970,59 @@ impl Feature {
                 "{v} is outside the world, which ends at 17066 yards"
             );
         }
+        Ok(())
+    }
+}
+
+impl Building {
+    /// Where it is: its origin, or the middle between the banks of a bridge.
+    pub fn middle(&self) -> Option<[f64; 2]> {
+        match self.between {
+            Some([a, b]) => Some([0, 1].map(|i| (a[i] + b[i]) / 2.0)),
+            None => self.at,
+        }
+    }
+
+    /// Which way it faces, or the way from bank to bank.
+    fn way(&self) -> f64 {
+        match self.between {
+            Some([a, b]) => (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees(),
+            None => self.facing,
+        }
+    }
+
+    fn check_place(&self) -> Result<()> {
+        let Some([a, b]) = self.between else {
+            ensure!(
+                self.at.is_some(),
+                "a building needs at, its [x, y], or between, two points on the banks of a bridge"
+            );
+            return Ok(());
+        };
+        let mut others = vec![];
+        for (name, is_set) in [
+            ("at", self.at.is_some()),
+            ("facing", self.facing != 0.0),
+            ("on", self.on.is_some()),
+            ("height", self.height.is_some()),
+            ("lean_front", self.lean_front != 0.0),
+            ("lean_right", self.lean_right != 0.0),
+        ] {
+            if is_set {
+                others.push(name);
+            }
+        }
+        ensure!(
+            others.is_empty(),
+            "between sets where a bridge is and how it is turned, so leave out {}; \
+             change_feature does that with null",
+            others.join(", ")
+        );
+        ensure!(
+            (b[0] - a[0]).hypot(b[1] - a[1]) >= 5.0,
+            "the points of between are where the two ends of a bridge should be, so they must be \
+             at least 5 yards apart"
+        );
         Ok(())
     }
 }
@@ -1216,7 +1304,7 @@ mod tests {
     fn what_stands_on_a_building_moves_and_turns_with_it() {
         let place = |s: &MapSpec, id: &str| match &s.features[id] {
             Feature::Object(o) => (o.at, o.facing, o.height),
-            Feature::Building(b) => (b.at, b.facing, b.height),
+            Feature::Building(b) => (b.at.unwrap(), b.facing, b.height),
             _ => unreachable!(),
         };
         let mut s = tree();
@@ -1240,6 +1328,51 @@ mod tests {
         let moved = s.change("building-1", set(json!({"raise": 3}))).unwrap();
         assert!(moved.is_empty());
         s.validate().unwrap();
+    }
+
+    #[test]
+    fn what_stands_on_a_bridge_moves_and_turns_with_it() {
+        let mut s = spec();
+        for f in [
+            json!({"kind": "building", "model": "world/bridge.wmo",
+                "between": [[0, 0], [40, 0]]}),
+            json!({"kind": "object", "model": "world/lamp.m2", "at": [30, 3], "facing": 10,
+                "on": "building-1", "height": 2}),
+        ] {
+            s.add(feature(f).unwrap());
+        }
+        s.validate().unwrap();
+        // To the west, 100 yards farther north.
+        let to = json!({"between": [[100, 0], [100, 40]]});
+        assert_eq!(s.change("building-1", set(to)).unwrap(), ["object-2"]);
+        let Feature::Object(lamp) = &s.features["object-2"] else {
+            unreachable!()
+        };
+        assert_eq!(
+            (lamp.at, lamp.facing, lamp.height),
+            ([97.0, 30.0], 100.0, Some(2.0))
+        );
+        // Its origin is only known on the ground, so this can't take it along.
+        let to = json!({"between": null, "at": [100, 20]});
+        let e = s.clone().change("building-1", set(to)).unwrap_err();
+        assert!(e.to_string().contains("object-2 stands on it"), "{e}");
+    }
+
+    #[test]
+    fn a_bridge_has_two_points_and_nothing_else_to_place_it() {
+        let bridge = |more: Value| {
+            let mut all = json!({"kind": "building", "model": "world/bridge.wmo"});
+            all.as_object_mut().unwrap().extend(set(more));
+            let mut s = spec();
+            s.add(feature(all).unwrap());
+            s.validate().map_err(|e| format!("{e:#}"))
+        };
+        bridge(json!({"between": [[0, 0], [30, 0]], "raise": 0.5})).unwrap();
+        let e = bridge(json!({"between": [[0, 0], [30, 0]], "at": [15, 0], "facing": 90}));
+        assert!(e.unwrap_err().contains("leave out at, facing"));
+        for bad in [json!({}), json!({"between": [[0, 0], [3, 0]]})] {
+            assert!(bridge(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

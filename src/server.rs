@@ -8,7 +8,7 @@ use crate::{
         tile_at,
     },
     history::Difference,
-    project::{Project, World},
+    project::{Project, World, height_on},
     spec::{CHUNK, Feature, Liquid, MapSpec, Tile, asset_path, elwynn_forest, to_json},
 };
 use anyhow::{Context, Result, ensure};
@@ -50,6 +50,14 @@ Grass grows by itself on textures that have it; find_assets shows which do.
 A building stands as high as Blizzard usually has it, on ground that has to be level: add a level \
 at least as wide first. A warning says where the ground doesn't fit. Routes lead through doorways \
 and up stairs. Cellars and mines can't be entered, because the ground has no holes yet.
+
+A bridge is a building too, but give it `between`, a point on each bank, instead of `at` and \
+`facing`, and no level. Its ends then stand on the ground there, and it is tilted by up to 5 degrees \
+if one bank is higher. It can't be stretched: find_assets says how long each is, and a warning lists \
+those that fit better. Put the points on firm ground, a few yards back from the edge of a gorge. Many \
+stand on piers: then the ground below may only be as deep as find_assets says, or they hang in the \
+air. Rope bridges and most small ones have none. The \
+summary of a map says whether players can walk across. Things can stand on it like on any building.
 
 At a building, one spot can have several floors above each other. So a point is [x, y] for ground \
 level, which inside a building is its ground floor, or [x, y, z] for the floor nearest height z. \
@@ -644,7 +652,8 @@ impl Server {
 
     #[tool(
         description = "Search the game client for ground textures, models (with size and whether \
-                       they are solid), buildings (with size and furniture sets) or maps to \
+                       they are solid), buildings (with size, furniture sets and the \
+                       length of bridges) or maps to \
                        copy light from.",
         annotations(read_only_hint = true)
     )]
@@ -806,7 +815,8 @@ fn floors_report(world: &World, point: Point, floors: &[Floor]) -> String {
                 let o = &world.objects[i];
                 let mut line = format!("\n  floor of {} at {:.2} yd", o.id, floor.z);
                 if o.building.is_some() {
-                    line += &format!(" (height {:.2})", floor.z - o.at[2]);
+                    let height = height_on(world.spec, o, [point.x, point.y, floor.z]);
+                    line += &format!(" (height {height:.2})");
                 }
                 line
             }

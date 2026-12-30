@@ -7,6 +7,7 @@
 //! maps have it. `wow-mapgen survey-buildings` makes that table.
 
 use crate::{
+    bridge::{Deck, is_bridge},
     client::Client,
     feet::{Foot, Part, feet},
     model::{Model, Placed, Point},
@@ -176,6 +177,11 @@ impl Building {
         model
     }
 
+    /// The way over it, if it is a bridge or something like one.
+    pub fn deck(&self) -> Option<Deck> {
+        Deck::find(&self.walls)
+    }
+
     pub fn is_solid(&self) -> bool {
         !self.walls.is_empty()
     }
@@ -284,10 +290,17 @@ struct Stock {
 /// Threads for the survey. It mostly waits for the disk.
 const READERS: usize = 12;
 
-/// Goes through every stock building and map. Returns the contents of
-/// `buildings.tsv`, and how well our boxes, chunk lists and heights match
-/// Blizzard's.
-pub fn survey(folder: &Path) -> Result<(String, String)> {
+/// What `survey` finds out.
+pub struct Survey {
+    /// The contents of `buildings.tsv` and of `bridges.tsv`.
+    pub heights: String,
+    pub bridges: String,
+    /// How well our boxes, chunk lists and heights match Blizzard's.
+    pub report: String,
+}
+
+/// Goes through every stock building and map.
+pub fn survey(folder: &Path) -> Result<Survey> {
     // Opening the archives is slow, so each reader keeps its own.
     let mut clients = side_by_side(vec![(); READERS], |()| Client::open(folder, "enUS"))?;
     let tiles = clients[0].tiles()?;
@@ -295,10 +308,15 @@ pub fn survey(folder: &Path) -> Result<(String, String)> {
     // Reading every building shows that all of them can be placed.
     let next = AtomicUsize::new(0);
     let parts = side_by_side(clients, |mut client| {
-        let (mut out, mut failed) = (vec![], vec![]);
+        let (mut out, mut decks, mut failed) = (vec![], vec![], vec![]);
         while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
             match client.building(name) {
                 Ok(b) => {
+                    if is_bridge(name)
+                        && let Some(deck) = b.deck()
+                    {
+                        decks.push((name.clone(), deck));
+                    }
                     let mut model = Model::new(b.bounds, vec![]);
                     model.feet = b.feet;
                     out.push((name.clone(), model));
@@ -306,11 +324,13 @@ pub fn survey(folder: &Path) -> Result<(String, String)> {
                 Err(e) => failed.push(format!("{name}: {e:#}")),
             }
         }
-        Ok((client, out, failed))
+        Ok((client, out, decks, failed))
     })?;
     let (mut clients, mut models, mut failed) = (vec![], HashMap::new(), vec![]);
-    for (client, some, bad) in parts {
+    let mut decks = BTreeMap::new();
+    for (client, some, bridges, bad) in parts {
         clients.push(client);
+        decks.extend(bridges);
         models.extend(some);
         failed.extend(bad);
     }
@@ -320,7 +340,7 @@ pub fn survey(folder: &Path) -> Result<(String, String)> {
         let (mut heights, mut counts) = (vec![], BTreeMap::new());
         while let Some(name) = tiles.get(next.fetch_add(1, Ordering::Relaxed)) {
             let adt = client.read(name)?;
-            measure(name, &adt, &models, &mut heights, &mut counts);
+            measure(name, &adt, &models, &decks, &mut heights, &mut counts);
         }
         Ok((heights, counts))
     })?;
@@ -405,7 +425,22 @@ pub fn survey(folder: &Path) -> Result<(String, String)> {
             at(0.9)
         )?;
     }
-    Ok((table, report))
+    let mut bridges = String::new();
+    for (path, deck) in &decks {
+        writeln!(
+            bridges,
+            "{path}\t{:.1}\t{:.1}\t{}\t{}",
+            deck.length(),
+            deck.width,
+            if deck.whole { "whole" } else { "broken" },
+            deck.drop().map_or(String::new(), |d| format!("{d:.1}"))
+        )?;
+    }
+    Ok(Survey {
+        heights: table,
+        bridges,
+        report,
+    })
 }
 
 /// Does some work on each item in a thread of its own.
@@ -449,6 +484,7 @@ fn measure(
     tile: &str,
     adt: &[u8],
     models: &HashMap<String, Model>,
+    decks: &BTreeMap<String, Deck>,
     heights: &mut Vec<Height>,
     counts: &mut BTreeMap<String, usize>,
 ) {
@@ -518,6 +554,33 @@ fn measure(
                 count("feet of walls");
                 if median(&gaps) < 0.5 {
                     count("feet of walls, in the ground");
+                }
+            }
+        }
+        // How the ends of a bridge meet the ground. Some are on another tile.
+        if let Some(deck) = decks.get(&b.path) {
+            for pier in &deck.piers {
+                let off = |p| {
+                    let [x, y, z] = placed.to_world(placed.turn(), p);
+                    Some(z - here(x, y)?)
+                };
+                if let Some(gap) = pier.gap(off) {
+                    count("piers of bridges");
+                    if gap < 0.5 {
+                        count("piers of bridges, in the ground");
+                    }
+                }
+            }
+            let world = deck.ends.map(|p| placed.to_world(placed.turn(), p));
+            if let [Some(a), Some(b)] = world.map(|p| Some(p[2] - here(p[0], p[1])?)) {
+                for gap in [a, b] {
+                    count("ends of bridges");
+                    if gap.abs() < 1.5 {
+                        count("ends of bridges, within 1.5 yd of the ground");
+                    }
+                    if gap.abs() < 0.5 {
+                        count("ends of bridges, within half a yard of the ground");
+                    }
                 }
             }
         }

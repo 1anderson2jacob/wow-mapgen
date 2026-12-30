@@ -1,0 +1,146 @@
+{
+  "id": 904,
+  "name": "Mapgen Bridges",
+  "tiles": [[31, 32]],
+  "base_height": 20.0,
+  "base_texture": "tileset/elwynn/elwynngrassbase.blp",
+  "light_from_map": 0,
+  "area_id": 12,
+  "last_feature": 20,
+  "features": {
+    "level-1": {
+      "kind": "level",
+      "note": "river bed",
+      "points": [[-150.0, 600.0, 13.0], [-150.0, -100.0, 13.0]],
+      "width": 16.0,
+      "edge": 4.0
+    },
+    "level-2": {
+      "kind": "level",
+      "note": "beach, to get in and out of the river",
+      "points": [[-152.0, 230.0, 14.2], [-105.0, 230.0, 20.0]],
+      "width": 14.0,
+      "edge": 4.0
+    },
+    "water-3": {
+      "kind": "water",
+      "note": "river",
+      "points": [[-150.0, 600.0, 16.0], [-150.0, -100.0, 16.0]],
+      "width": 30.0
+    },
+    "level-4": {
+      "kind": "level",
+      "note": "gorge under the rope bridge, deep",
+      "points": [[-380.0, 600.0, -15.0], [-380.0, 440.0, -15.0]],
+      "width": 84.0,
+      "edge": 5.0
+    },
+    "level-5": {
+      "kind": "level",
+      "note": "gorge under the stone bridge",
+      "points": [[-380.0, 300.0, 8.2], [-380.0, 100.0, 8.2]],
+      "width": 40.0,
+      "edge": 5.0
+    },
+    "level-6": {
+      "kind": "level",
+      "note": "way down into the gorge",
+      "points": [[-380.0, 125.0, 8.2], [-380.0, 65.0, 20.0]],
+      "width": 16.0,
+      "edge": 5.0
+    },
+    "level-7": {
+      "kind": "level",
+      "note": "a higher bank",
+      "points": [[-178.0, 100.0, 21.8]],
+      "width": 34.0,
+      "edge": 8.0
+    },
+    "level-8": {
+      "kind": "level",
+      "note": "river again, where the higher bank reached it",
+      "points": [[-150.0, 140.0, 13.0], [-150.0, 60.0, 13.0]],
+      "width": 16.0,
+      "edge": 3.0
+    },
+    "building-9": {
+      "kind": "building",
+      "note": "level, over water",
+      "model": "world/wmo/azeroth/collidable doodads/elwynn/widebridge/elwynnwidebridge.wmo",
+      "between": [[-137.0, 330.0], [-163.0, 330.0]]
+    },
+    "building-10": {
+      "kind": "building",
+      "note": "tilted, to a higher bank",
+      "model": "world/wmo/azeroth/collidable doodads/elwynn/footbridge/elwynnfootbridge.wmo",
+      "between": [[-137.0, 100.0], [-163.0, 100.0]]
+    },
+    "building-11": {
+      "kind": "building",
+      "note": "vrykul, the most common one",
+      "model": "world/wmo/northrend/vrykulbuildings/vr_footbridge_01.wmo",
+      "between": [[-136.7, 450.0], [-163.3, 450.0]]
+    },
+    "building-12": {
+      "kind": "building",
+      "note": "rope bridge",
+      "model": "world/wmo/azeroth/collidable doodads/stranglethorn/ropebridge/ropebridge.wmo",
+      "between": [[-330.2, 450.0], [-429.8, 450.0]]
+    },
+    "building-13": {
+      "kind": "building",
+      "note": "large blood elf bridge",
+      "model": "world/wmo/lorderon/buildings/silvermoon/bloodelf_bridge/be_archbridge01.wmo",
+      "between": [[-329.5, 350.0], [-430.5, 350.0]]
+    },
+    "building-14": {
+      "kind": "building",
+      "note": "Elwynn stone bridge",
+      "model": "world/wmo/azeroth/collidable doodads/elwynn/lionbridge/elwynnlionbridge.wmo",
+      "between": [[-352.2, 200.0], [-407.8, 200.0]]
+    },
+    "object-15": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-150.0, 101.5],
+      "on": "building-10",
+      "height": 3.0
+    },
+    "level-16": {
+      "kind": "level",
+      "note": "gorge under the blood elf bridge",
+      "points": [[-380.0, 385.0, 11.0], [-380.0, 315.0, 11.0]],
+      "width": 86.0,
+      "edge": 5.0
+    },
+    "level-17": {
+      "kind": "level",
+      "note": "way from there down to the rope bridge",
+      "points": [[-380.0, 385.0, 11.0], [-380.0, 445.0, -15.0]],
+      "width": 20.0,
+      "edge": 5.0
+    },
+    "object-18": {
+      "kind": "object",
+      "note": "to compare: on the level bridge",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-150.0, 332.5],
+      "on": "building-9",
+      "height": 2.7
+    },
+    "object-19": {
+      "kind": "object",
+      "note": "to compare: on the bank",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-125.0, 110.0]
+    },
+    "object-20": {
+      "kind": "object",
+      "note": "to compare: larger, on the tilted bridge",
+      "model": "world/generic/human/passive doodads/crates/stormwindcrate01.m2",
+      "at": [-150.0, 98.5],
+      "on": "building-10",
+      "height": 2.7
+    }
+  }
+}

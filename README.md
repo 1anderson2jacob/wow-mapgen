@@ -10,6 +10,7 @@ There are four maps so far, all made over MCP. All were tried in the 3.3.5a clie
 - `maps/Volcano.json`: nine tiles, with a volcano in a swamp, wetlands around that, and forest around it all.
 - `maps/MapgenHouses.json`: a one-tile test map with buildings.
 - `maps/MapgenTrees.json`: a one-tile test map with furniture upstairs in an abbey, and huts on a giant tree.
+- `maps/MapgenBridges.json`: a one-tile test map with six bridges over a river and a gorge.
 
 Cellars, mines and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
 
@@ -79,6 +80,8 @@ A `scatter` fills an area with trees, bushes or rocks at a given density. It kee
 
 Each thing in it has its own id, such as `scatter-10/8849.8409`, which `inspect` shows. Changing or removing one leaves all the others where they are. So does changing the density, the area or a road: that only adds or removes things.
 
+The game hides things under a yard in size when the camera is more than 30 yards away. So those of 0.9 yards and up, such as a common barrel, are made just larger than a yard. `find_assets` says which are smaller than that and will vanish.
+
 ### Buildings
 
 A `building` places a whole WMO: a house, tower, castle or ruin. `find_assets` with kind `building` lists all 1,985, with their size and furniture sets.
@@ -97,10 +100,23 @@ A `building` places a whole WMO: a house, tower, castle or ruin. `find_assets` w
 - **Objects in walls:** a warning says when an object stands more than half a yard in a building's wall, or by more than 30% of its size. If moving it straight out is enough, it says to where. Things inside other furniture get no warning, because Blizzard often places chairs and crates like that.
 - **Not yet:** cellars and mines need holes in the ground.
 
-This makes the table again, in about a minute. It also places every building of Blizzard's maps again and reports how many boxes and chunk lists come out the same:
+### Bridges
+
+A bridge is a building too, but its origin says little about where it goes. So give it `between`, a point `[x, y]` on each bank, instead of `at` and `facing`:
+
+    {"kind": "building", "model": "world/wmo/.../elwynnwidebridge.wmo", "between": [[-137, 330], [-163, 330]]}
+
+- **Place:** the ends of its deck stand on the ground at those points, or up to 0.3 yards above it, so that no ground shows between the first planks. If one bank is higher, it is tilted by up to 5 degrees. If that isn't enough, a warning says which `level` would raise or lower a bank. Nothing changes the ground unasked. `raise` counts from there.
+- **Length:** bridges can't be stretched. `find_assets` says how long each one is. If the points are more than 4 yards farther apart or closer than that, the bridge goes in the middle between them, and a warning lists some that fit better.
+- **Piers:** many bridges stand on piers, which only reach so far down. `find_assets` says how far below its ends the ground may be. If piers hang in the air, a warning says how high the ground under them has to be. Rope bridges and most small ones have none.
+- **Crossing:** a map's summary says whether players can walk across each bridge. `find_route` also leads under it, on foot or swimming.
+- **Things on it:** as on any building, with `on` and `height`. They move, turn and tilt with it. `height` counts as if the bridge weren't tilted, as `inspect` shows it.
+- The tool finds the deck in the model, by following the walkway from its middle to both ends. `src/bridges.tsv` holds the lengths of all 98 bridges, and how far their piers reach.
+
+This makes the tables of buildings and bridges again, in about a minute. It also places every building of Blizzard's maps again and reports how many boxes and chunk lists come out the same:
 
 ```bash
-target/release/wow-mapgen survey-buildings "<client folder>" src/buildings.tsv
+target/release/wow-mapgen survey-buildings "<client folder>" src/buildings.tsv src/bridges.tsv
 ```
 
 ### Textures

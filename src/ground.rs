@@ -1168,6 +1168,31 @@ mod tests {
     }
 
     #[test]
+    fn players_swim_under_a_bridge_and_walk_over_it() {
+        // A river 5 yards deep and 20 wide, along y, and a deck over it. Even
+        // with little air, swimmers get through.
+        let river = json!([
+            {"kind": "level", "points": [[-266, 600, -6], [-266, -100, -6]], "width": 20, "edge": 4},
+            {"kind": "water", "height": -1}]);
+        for z in [0.2, 3.0] {
+            let g = Ground::new(&spec(json!([[31, 32]]), river.clone()));
+            let ends = [
+                ramp([-22.0, -3.0], [-16.0, 3.0], [0.0, z]),
+                ramp([16.0, -3.0], [22.0, 3.0], [z, 0.0]),
+            ];
+            let model = building([&ends[..], &[plate([-16.0, -3.0], [16.0, 3.0], z)]].concat());
+            let mut all = [build(&model, &g, 0.0)];
+            (all[0].facing, all[0].at[2]) = (0.0, 0.0);
+            let g = with(g, &all);
+            let under = go(&g, [-266.0, 240.0], [-266.0, 292.0], true).unwrap();
+            assert!(under.blocked.is_empty(), "deck at {z}");
+            assert!((under.swum - 52.0).abs() < 2.0, "{}", under.swum);
+            let over = go(&g, [-240.0, 266.0], [-292.0, 266.0], false).unwrap();
+            assert!(over.blocked.is_empty() && over.yards < 54.0, "deck at {z}");
+        }
+    }
+
+    #[test]
     fn a_house_in_water_is_swum_to() {
         let basin = json!([{"kind": "hill", "at": [-266, 266], "height": -8, "radius": 110,
             "flat_radius": 60}, {"kind": "water", "height": -1}]);

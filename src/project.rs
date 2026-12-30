@@ -3,13 +3,14 @@
 
 use crate::{
     adt,
+    bridge::{Bridges, Deck, TILT, is_bridge},
     building::{Building, Heights},
     client::Client,
     dbc,
     grass::Grass,
     ground::{Ground, REACH, SMALL, SMALL_FLOOR, WALKABLE, tile_at},
     history::{Difference, History, Revision, check_label},
-    model::{Model, Placed, Surface},
+    model::{Model, Placed, Point, Surface},
     refit::{self, Files, Piece},
     scatter::{self, Outcome, Things},
     spec::{Feature, Liquid, MapSpec, Tile, check_folder, number},
@@ -53,6 +54,9 @@ pub struct Project {
     /// Buildings with a set of furniture in them.
     furnished: HashMap<(String, usize), Model>,
     heights: Heights,
+    bridges: Bridges,
+    /// The ways over bridges. None if a building has no way across.
+    decks: HashMap<String, Option<Deck>>,
     grass: Grass,
     assets: Vec<String>,
 }
@@ -65,9 +69,22 @@ pub struct World<'a> {
     /// Objects first, then what the scatters place.
     pub objects: Vec<Placed<'a>>,
     pub scatters: Vec<Outcome>,
+    pub crossings: Vec<Crossing>,
     pub grass: &'a Grass,
     /// Things that are allowed but probably not intended.
     pub warnings: Vec<String>,
+}
+
+/// A bridge between two banks.
+pub struct Crossing {
+    /// Index of the building among the objects.
+    object: usize,
+    /// The ends of its deck on the map.
+    ends: [Point; 2],
+    /// A place to stand halfway.
+    middle: Point,
+    /// In degrees.
+    tilt: f64,
 }
 
 impl Project {
@@ -82,6 +99,8 @@ impl Project {
             buildings: HashMap::new(),
             furnished: HashMap::new(),
             heights: Heights::load()?,
+            bridges: Bridges::load()?,
+            decks: HashMap::new(),
             assets: vec![],
         })
     }
@@ -224,6 +243,12 @@ impl Project {
             if let Feature::Building(b) = feature {
                 self.furnish(&b.model, b.furniture.as_deref())
                     .with_context(|| format!("{id}: {}", b.model))?;
+                ensure!(
+                    b.between.is_none() || self.load_deck(&b.model)?.is_some(),
+                    "{id}: there is no way from one end of {} to the other, so it can't go between \
+                     two points; use at",
+                    b.model
+                );
             }
         }
         let stock = dbc::maps(&self.client.read(MAP_DBC)?)?;
@@ -259,6 +284,14 @@ impl Project {
             self.buildings.insert(path.to_string(), building);
         }
         Ok(&self.buildings[path])
+    }
+
+    fn load_deck(&mut self, path: &str) -> Result<Option<&Deck>> {
+        if !self.decks.contains_key(path) {
+            let deck = self.load_building(path)?.deck();
+            self.decks.insert(path.to_string(), deck);
+        }
+        Ok(self.decks[path].as_ref())
     }
 
     /// Gets a building ready with one of its furniture sets, and returns the
@@ -319,10 +352,14 @@ impl Project {
             if let Feature::Building(b) = feature {
                 let set = self.furnish(&b.model, b.furniture.as_deref())?;
                 sets.insert(id.as_str(), set);
+                if b.between.is_some() || is_bridge(&b.model) {
+                    self.load_deck(&b.model)?;
+                }
             }
         }
         let mut ground = Ground::new(spec);
         let mut objects = vec![];
+        let mut crossings = vec![];
         // How far above the ground each is meant to have its origin, if on it.
         let mut usual = vec![];
         // Buildings that the game won't show, by the one they are in.
@@ -331,7 +368,57 @@ impl Project {
         for (id, feature) in spec.bottom_up() {
             let at = match feature {
                 Feature::Object(o) => o.at,
-                Feature::Building(b) => b.at,
+                Feature::Building(b) => {
+                    if let (Some(points), Some(Some(deck))) = (b.between, self.decks.get(&b.model))
+                    {
+                        let [Some(from), Some(to)] =
+                            points.map(|[x, y]| Some([x, y, ground.height(x, y)?]))
+                        else {
+                            warnings.push(format!(
+                                "{id} won't appear, because one of its points is off the map"
+                            ));
+                            continue;
+                        };
+                        let lie = deck.lay([from, to]);
+                        let set = sets[id];
+                        let mut placed = Placed {
+                            id: id.to_string(),
+                            unique: number(id),
+                            path: &b.model,
+                            model: &self.furnished[&(b.model.clone(), set)],
+                            at: lie.at,
+                            facing: lie.facing,
+                            lean: lie.lean,
+                            scale: 1.0,
+                            building: Some(set as u16),
+                            room: None,
+                        };
+                        placed.at[2] += lift(&ground, deck, &placed) + b.raise;
+                        warnings.extend(misfits(
+                            &ground,
+                            &self.bridges,
+                            deck,
+                            &placed,
+                            [from, to],
+                            b.raise,
+                            lie.wanted,
+                        ));
+                        let turn = placed.turn();
+                        crossings.push(Crossing {
+                            object: objects.len(),
+                            ends: deck.ends.map(|p| placed.to_world(turn, p)),
+                            middle: placed.to_world(turn, deck.middle()),
+                            tilt: lie.tilt,
+                        });
+                        usual.push(None);
+                        objects.push(placed);
+                        continue;
+                    }
+                    match b.at {
+                        Some(at) => at,
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             let [x, y] = at;
@@ -348,7 +435,7 @@ impl Project {
                         ));
                         continue;
                     };
-                    let floor = floor_near(id, below, at, height, &mut warnings);
+                    let floor = floor_near(spec, id, below, at, height, &mut warnings);
                     if floor.room.is_some() && matches!(feature, Feature::Building(_)) {
                         hidden.entry(on).or_default().push(id);
                     }
@@ -392,10 +479,30 @@ impl Project {
                 at: [x, y, z + o.raise],
                 facing: o.facing,
                 lean: [0.0; 2],
-                scale: o.scale,
+                scale: self.models[&o.model].seen_scale(o.scale),
                 building: None,
                 room,
             });
+        }
+        for o in objects.iter().filter(|o| o.building.is_some()) {
+            let Some(Feature::Building(b)) = spec.features.get(&o.id) else {
+                continue;
+            };
+            let deck = self.decks.get(&b.model).and_then(Option::as_ref);
+            if let Some(deck) = deck.filter(|_| b.between.is_none() && b.on.is_none())
+                && let [Some(p), Some(q)] = deck
+                    .ends
+                    .map(|p| off_ground(&ground, o.to_world(o.turn(), p)))
+                && p.abs().max(q.abs()) > ASTRAY
+            {
+                warnings.push(format!(
+                    "{} is a bridge whose ends are {} and {} the ground; with between instead of \
+                     at and facing, the tool sets its ends on two points",
+                    o.id,
+                    above(p),
+                    above(q)
+                ));
+            }
         }
         for (o, building) in objects.iter().flat_map(|o| {
             let near = objects.iter().filter(|b| b.building.is_some());
@@ -477,6 +584,7 @@ impl Project {
             ground,
             objects,
             scatters,
+            crossings,
             grass: &self.grass,
             warnings,
         })
@@ -674,12 +782,20 @@ impl Project {
                     } else {
                         "solid"
                     };
-                    format!(
+                    let mut about = format!(
                         "{:.1} x {:.1} yd, {:.1} yd high, {solid}",
                         size(0),
                         size(1),
                         size(2)
-                    )
+                    );
+                    if m.longest() > 0.0 && m.is_tiny(1.0) {
+                        about += "; the game only shows it within 30 yd of the camera, because \
+                                  it is under a yard in size";
+                        // Rounded up, so that it is surely enough.
+                        let scale = (20.0 / m.longest() + 0.1).ceil() / 20.0;
+                        about += &format!(". That takes a scale of {scale:.2} to change");
+                    }
+                    about
                 }
                 Err(e) => format!("unusable: {e:#}"),
             };
@@ -690,6 +806,7 @@ impl Project {
 
     fn describe_building(&mut self, name: &str) -> String {
         let usual = self.heights.get(name);
+        let bridge = self.bridges.get(name).copied();
         let b = match self.load_building(name) {
             Ok(b) => b,
             Err(e) => return format!("{name} (unusable: {e:#})"),
@@ -722,13 +839,28 @@ impl Project {
                     1 => "once".to_string(),
                     n => format!("{n} times"),
                 },
-                if u.is_steady() {
+                if u.is_steady() || bridge.is_some() {
                     ""
                 } else {
                     ", at very different heights, so check how it stands"
                 }
             ),
         };
+        if let Some(bridge) = bridge {
+            about += &format!(
+                "; a {}bridge, {:.1} yd from end to end, with a way about {:.0} yd wide: place it \
+                 with between",
+                if bridge.whole { "" } else { "broken " },
+                bridge.length,
+                bridge.width
+            );
+            if let Some(drop) = bridge.drop {
+                about += &format!(
+                    "; stands on piers, so the ground under it can be at most {drop:.0} yd below \
+                     its ends, or less if it is tilted"
+                );
+            }
+        }
         if b.sets.len() > 1 {
             let sets: Vec<String> = b.sets[1..]
                 .iter()
@@ -817,25 +949,201 @@ fn copies<'a>(
     Ok(out)
 }
 
-/// The floor of a building that a feature stands on: the one nearest `height` above the building's origin. If there is none, it hangs
-/// at that height, with a warning.
+/// Yards that an end of a bridge may be off a point it was meant for, or off
+/// the ground if it was placed by its origin.
+const ASTRAY: f64 = 2.0;
+/// Yards that an end of a bridge may be above or below the ground. Players can
+/// just step up 0.9.
+const STEP: f64 = 0.75;
+/// Ground that comes this far through a deck, in yards, on this many spots of
+/// half a yard square.
+const THROUGH: (f64, usize) = (0.5, 10);
+/// Yards that the first planks are above the ground, as the typical end of a stock
+/// bridge is, and how far a bridge is lifted for that. A bank that rises behind
+/// the end takes more, and gets a warning.
+const CLEAR: f64 = 0.1;
+const MOST_LIFT: f64 = 0.3;
+/// Yards that the base of a pier may be above the ground.
+const PIER: f64 = 0.5;
+/// Bridges that a warning suggests.
+const SUGGESTED: usize = 5;
+
+/// How far a point is above the ground, or below it if negative.
+fn off_ground(ground: &Ground, [x, y, z]: Point) -> Option<f64> {
+    Some(z - ground.height(x, y)?)
+}
+
+fn above(yards: f64) -> String {
+    match yards {
+        y if y.abs() < 0.25 => "level with".to_string(),
+        y if y > 0.0 => format!("{y:.1} yd above"),
+        y => format!("{:.1} yd below", -y),
+    }
+}
+
+/// How much higher a bridge has to be, so that no ground shows between the first
+/// planks of its deck. Few decks are quite level across. No end gets too high to
+/// step onto.
+fn lift(ground: &Ground, deck: &Deck, placed: &Placed) -> f64 {
+    let turn = placed.turn();
+    let gap = |p: &Point| off_ground(ground, placed.to_world(turn, *p));
+    let lowest = deck.tips().filter_map(gap).fold(CLEAR, f64::min);
+    let highest = deck.ends.iter().filter_map(gap).fold(0.0, f64::max);
+    let most = (STEP - highest).clamp(0.0, MOST_LIFT);
+    (CLEAR - lowest).min(most)
+}
+
+/// What is wrong with a bridge between two points on its banks.
+fn misfits(
+    ground: &Ground,
+    bridges: &Bridges,
+    deck: &Deck,
+    placed: &Placed,
+    banks: [Point; 2],
+    raise: f64,
+    wanted: f64,
+) -> Vec<String> {
+    let (mut out, id, turn) = (vec![], &placed.id, placed.turn());
+    let flat = |[a, b]: [Point; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let ends = deck.ends.map(|p| placed.to_world(turn, p));
+    let (length, distance) = (flat(ends), flat(banks));
+    let gaps = ends.map(|p| off_ground(ground, p).map(|gap| gap - raise));
+    let is_off = |gap: &Option<f64>| gap.is_none_or(|gap| gap.abs() > STEP);
+    let short = (distance - length) / 2.0;
+    let steep = wanted.abs() > TILT + 0.1;
+    if steep {
+        // Banks that need a bit less than the most it may tilt.
+        let own = deck.ends;
+        let slope = (own[1][2] - own[0][2]).atan2(deck.length()).to_degrees();
+        let whole = deck.length().hypot(own[1][2] - own[0][2]);
+        let rise = whole * (slope + wanted.signum() * 0.9 * TILT).to_radians().sin();
+        let (z0, z1) = (banks[1][2] - rise, banks[0][2] + rise);
+        let [(low, up), (high, down)] = match banks[0][2] < banks[1][2] {
+            true => [(banks[0], z0), (banks[1], z1)],
+            false => [(banks[1], z1), (banks[0], z0)],
+        };
+        out.push(format!(
+            "{id} would need a tilt of {:.1} degrees to meet both banks, and gets {TILT:.0}, so its \
+             ends don't meet the ground. A level after the others with width {:.0} would help: with \
+             points [[{}, {}, {up:.1}]] to raise the lower bank, or [[{}, {}, {down:.1}]] to lower \
+             the higher one",
+            wanted.abs(),
+            (deck.width + 4.0).ceil(),
+            low[0],
+            low[1],
+            high[0],
+            high[1]
+        ));
+    }
+    if short.abs() > ASTRAY || (!steep && gaps.iter().any(is_off)) {
+        let end = |i: usize| {
+            let [x, y, _] = ends[i];
+            let how = match gaps[i] {
+                Some(gap) => format!("{} the ground", above(gap)),
+                None => "off the map".to_string(),
+            };
+            format!("[{x:.1}, {y:.1}], {how}")
+        };
+        let mut text = format!(
+            "{id} is {length:.1} yd long and its points are {distance:.1} yd apart, so it {}; its \
+             ends are at {}, and at {}",
+            match short {
+                s if s > 0.1 => format!("is {s:.1} yd short at each end"),
+                s if s < -0.1 => format!("goes {:.1} yd past each point", -s),
+                _ => "fits between them".to_string(),
+            },
+            end(0),
+            end(1)
+        );
+        if short.abs() > ASTRAY {
+            let fitting = bridges.fitting(distance);
+            let some = fitting.iter().filter(|b| b.path != placed.path);
+            let some: Vec<String> = some
+                .take(SUGGESTED)
+                .map(|b| match b.drop {
+                    Some(drop) => format!(
+                        "{} ({:.1} yd, on piers for ground up to {drop:.0} yd below)",
+                        b.path, b.length
+                    ),
+                    None => format!("{} ({:.1} yd)", b.path, b.length),
+                })
+                .collect();
+            text += &match some.is_empty() {
+                true => format!("; no bridge is about {distance:.0} yd long"),
+                false => format!("; bridges that fit better: {}", some.join(", ")),
+            };
+        }
+        out.push(text);
+    }
+    // The lowest that the ground may be for the piers that don't reach it.
+    let hanging = deck.piers.iter().filter_map(|pier| {
+        let world = |p| placed.to_world(turn, p);
+        let gap = pier.gap(|p| off_ground(ground, world(p)))?;
+        let [x, y, _] = world(pier.base[pier.base.len() / 2]);
+        let bottom = pier.base.iter().map(|p| world(*p)[2]);
+        let bottom = bottom.fold(f64::INFINITY, f64::min);
+        (gap > PIER).then_some((gap, [x, y, bottom]))
+    });
+    let hanging: Vec<(f64, Point)> = hanging.collect();
+    if let Some((gap, [x, y, _])) = hanging.iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
+        let needed = hanging.iter().map(|(_, p)| p[2] + PIER);
+        out.push(format!(
+            "{id} has piers that should stand in the ground, but end up to {gap:.1} yd above it, \
+             around {x:.0}, {y:.0}. Make the ground under them {:.1} yd high or a bit more, or use a \
+             bridge without piers; find_assets says which have them",
+            needed.fold(f64::NEG_INFINITY, f64::max)
+        ));
+    }
+    let through = deck.spots.iter().filter_map(|p| {
+        let p = placed.to_world(turn, *p);
+        let depth = -off_ground(ground, p)?;
+        (depth > THROUGH.0).then_some((depth, p))
+    });
+    let through: Vec<(f64, Point)> = through.collect();
+    if through.len() >= THROUGH.1
+        && !gaps.iter().any(is_off)
+        && let Some((depth, [x, y, _])) = through.iter().max_by(|a, b| a.0.total_cmp(&b.0))
+    {
+        out.push(format!(
+            "{id} has ground coming through its deck by up to {depth:.1} yd at {x:.0}, {y:.0}; make \
+             the ground lower there, or raise the bridge"
+        ));
+    }
+    out
+}
+
+/// How far a point is above a building's origin, as `height` counts it. For a
+/// bridge between two points, that is as if it weren't tilted, because its tilt
+/// changes with the ground.
+pub fn height_on(spec: &MapSpec, building: &Placed, p: Point) -> f64 {
+    let from = [0, 1, 2].map(|i| p[i] - building.at[i]);
+    match spec.features.get(&building.id) {
+        Some(Feature::Building(b)) if b.between.is_some() => building.turn().undo(from)[2],
+        _ => from[2],
+    }
+}
+
+/// The floor of a building that a feature stands on: the one nearest `height`
+/// above the building's origin. If there is none, it hangs at that height, with a
+/// warning.
 fn floor_near(
+    spec: &MapSpec,
     id: &str,
     building: &Placed,
     [x, y]: [f64; 2],
     height: f64,
     warnings: &mut Vec<String>,
 ) -> Surface {
-    let wanted = building.at[2] + height;
     let floors = building.floors(x, y);
-    let off = |floor: &Surface| (floor.z - wanted).abs();
+    let height_of = |floor: &Surface| height_on(spec, building, [x, y, floor.z]);
+    let off = |floor: &Surface| (height_of(floor) - height).abs();
     let nearest = floors.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
     if let Some(floor) = nearest.filter(|f| off(f) <= REACH) {
         return *floor;
     }
     let mut heights: Vec<String> = floors
         .iter()
-        .map(|f| format!("{:.1}", f.z - building.at[2]))
+        .map(|f| format!("{:.1}", height_of(f)))
         .collect();
     heights.dedup();
     warnings.push(format!(
@@ -848,11 +1156,16 @@ fn floor_near(
         }
     ));
     Surface {
-        z: wanted,
+        z: building.at[2] + height,
         slope: 0.0,
         room: None,
     }
 }
+
+/// Yards beyond the ends of a bridge where the way over it starts.
+const BANK: f64 = 2.0;
+/// A way this many times longer than a bridge doesn't lead over it.
+const DETOUR: f64 = 1.3;
 
 impl World<'_> {
     /// A short account of the whole map, for whoever has to know what they built.
@@ -984,13 +1297,17 @@ impl World<'_> {
         let mut out = String::new();
         let sums = self.ground.floor_sums(self.objects.len());
         let all = self.objects.iter().zip(sums);
-        let buildings = all.filter(|(o, _)| o.building.is_some());
-        for (listed, (o, sum)) in buildings.enumerate() {
+        let buildings = all.enumerate().filter(|(_, (o, _))| o.building.is_some());
+        for (listed, (i, (o, sum))) in buildings.enumerate() {
             if listed == MOST_LISTED {
                 out += "and more buildings; inspect shows the floors at a point\n";
                 break;
             }
             out += &format!("{}: ", o.id);
+            if let Some(crossing) = self.crossings.iter().find(|c| c.object == i) {
+                out += &self.crossing(crossing);
+                continue;
+            }
             out += &if sum.reached < SMALL_FLOOR {
                 "players can't get into it or onto it".to_string()
             } else {
@@ -1005,6 +1322,47 @@ impl World<'_> {
             }
             out += "\n";
         }
+        out
+    }
+
+    /// Whether players can get over a bridge, from bank to bank.
+    fn crossing(&self, bridge: &Crossing) -> String {
+        let ([a, b], tilt) = (bridge.ends, bridge.tilt);
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let mut out = format!("a bridge {length:.1} yd long");
+        if tilt.abs() >= 0.05 {
+            out += &format!(", tilted by {:.1} degrees", tilt.abs());
+        }
+        let at = |[x, y, z]: Point| format!("{x:.1}, {y:.1}, {z:.1}");
+        out += &format!(", from {} to {}; ", at(a), at(b));
+        // A bit before and behind it, on the ground.
+        let bank = |from: Point, to: Point| {
+            let [x, y] = [0, 1].map(|i| to[i] + BANK * (to[i] - from[i]) / length);
+            [x, y, self.ground.height(x, y).unwrap_or(to[2])]
+        };
+        let (from, to) = (bank(b, a), bank(a, b));
+        let spot = |[x, y, z]: Point| self.ground.spot(x, y, Some(z)).ok();
+        let route = spot(from)
+            .zip(spot(to))
+            .and_then(|(from, to)| self.ground.route(from, to, false).ok())
+            .filter(|route| route.blocked.is_empty());
+        out += &match route {
+            Some(route) if route.yards < DETOUR * (length + 2.0 * BANK) => {
+                "players can walk across it\n".to_string()
+            }
+            Some(_) => format!(
+                "players can't walk across it from {} to {}, only around it; find_route from both to \
+                 its middle at {} shows what is in the way\n",
+                at(from),
+                at(to),
+                at(bridge.middle)
+            ),
+            None => format!(
+                "players can't walk across it; find_route from {} to {} shows what is in the way\n",
+                at(from),
+                at(to)
+            ),
+        };
         out
     }
 

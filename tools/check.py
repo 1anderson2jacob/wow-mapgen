@@ -237,11 +237,13 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         for r in range(1, 8):
             for k in range(1, 8):
                 j = r * 17 + k
-                ds = (hs[j + 17] - hs[j - 17]) / (2 * CELL)
-                de = (hs[j + 1] - hs[j - 1]) / (2 * CELL)
-                length = math.sqrt(ds * ds + de * de + 1)
+                # At the rim of a gorge, the slope on either side is right, and
+                # so is what lies between them.
                 n = [v / 127 for v in unpack("3b", d, p + on + 8 + 3 * j)]
-                if (n[0] * ds + n[1] * de + n[2]) / length < 0.8:
+                sides = [[(hs[j + o] - hs[j]) / CELL, (hs[j] - hs[j - o]) / CELL] for o in (17, 1)]
+                south, east = ([a, b, (a + b) / 2] for a, b in sides)
+                if all((n[0] * ds + n[1] * de + n[2]) / math.sqrt(ds * ds + de * de + 1) < 0.8
+                       for ds in south for de in east):
                     bad_normals += 1
         for r in range(9):
             for k in range(9):

@@ -279,6 +279,7 @@ pub fn place<'a>(
         let scale = change
             .scale
             .unwrap_or_else(|| small + (large - small) * spot.roll(seed, Roll::Scale));
+        let scale = model.seen_scale(scale);
         let (slope, _) = ground.slope(x, y)?;
         let sink = model.sink(slope) * scale;
         let raise = change.raise.unwrap_or(scatter.raise);

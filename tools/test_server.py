@@ -41,6 +41,9 @@ SHIP = "world/wmo/dungeon/md_shipwreck/shipwreck_d.wmo"
 TREE = "world/wmo/dungeon/terokkar_trees/terokkar_tree_micro.wmo"
 HUT = "world/wmo/outland/arokkoabuildings/arakkoahut.wmo"
 SHELF = "world/generic/human/passive doodads/bookshelves/abbeyshelf01_unselectable.m2"
+BRIDGE = "world/wmo/azeroth/collidable doodads/elwynn/widebridge/elwynnwidebridge.wmo"
+PLANKS = "world/wmo/northrend/vrykulbuildings/vr_footbridge_01.wmo"
+ROPE_BRIDGE = "world/wmo/azeroth/collidable doodads/stranglethorn/ropebridge/ropebridge.wmo"
 BARREL = "world/generic/passivedoodads/barrel/barrel01.m2"
 HEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "buildings.tsv")
 ROAD = [[-60, 500], [-120, 260], [-400, -300]]
@@ -1129,6 +1132,176 @@ def test_trunks(server, root, client, binary):
            f"both trunks go {min(depths):.1f} to {max(depths):.1f} yd into the ground, in all directions")
 
 
+class HillWalker(Walker):
+    """A walker on the ground of a built map."""
+
+    def __init__(self, files, solid):
+        super().__init__(None, files.buildings.values(), solid)
+        self.files = files
+
+    def surfaces(self, x, y):
+        self.ground = self.files.height(x, y)
+        return super().surfaces(x, y)
+
+
+def test_bridges(server, root, client, binary):
+    """Bridges over a river and a gorge, one of them with a higher bank."""
+    name, tile = "Bridges", [31, 32]
+    at = {"map": name, "label": "build"}
+    server.ok("create_map", **at, id=906, name=name, tiles=[tile], base_height=20,
+              base_texture=GROUND + "elwynngrassbase.blp")
+    bridge = {"kind": "building", "model": BRIDGE}
+    said = server.ok("add_features", **at, features=[
+        {"kind": "level", "points": [[-150, 600, 12.8], [-150, -100, 12.8]], "width": 16, "edge": 3},
+        {"kind": "water", "points": [[-150, 600, 16], [-150, -100, 16]], "width": 26},
+        {"kind": "level", "points": [[-380, 600, -20], [-380, -100, -20]], "width": 82, "edge": 5},
+        {"kind": "level", "points": [[-175, 100, 21.8]], "width": 28, "edge": 1},
+        {**bridge, "between": [[-137, 300], [-163, 300]]},
+        {**bridge, "between": [[-163, 100], [-137, 100]]},
+        {"kind": "building", "model": ROPE_BRIDGE, "between": [[-330.2, 200], [-429.8, 200]]},
+        {"kind": "object", "model": BARREL, "at": [-150, 102], "on": "building-6", "height": 1}])
+    expect("WARNING" not in said and said.count("players can walk across it") == 3
+           and re.search(r"building-6: a bridge 2\d\.\d yd long, tilted by (3\.[5-9]|4\.[0-4]) degrees", said),
+           "three bridges between their banks can be crossed, one of them tilted, without a warning")
+
+    server.ok("build_map", map=name)
+    files = Files(os.path.join(root, "out", name), name, [tile])
+    _, groups = read_buildings(client, binary, {BRIDGE, ROPE_BRIDGE})
+    solid = {p: [t for g in some for t in triangles(g)] for p, some in groups.items()}
+    walker, gaps = HillWalker(files, solid), []
+    for x, y, way in (-137, 300, -1), (-163, 300, 1), (-163, 100, 1), (-137, 100, -1), \
+                     (-330.2, 200, -1), (-429.8, 200, 1):
+        ground = files.height(x, y)
+        # A yard and a half on, the lowest thing to stand on that isn't the ground.
+        floors = [h for h, stands in walker.surfaces(x + 1.5 * way, y)[0:]
+                  if stands and h != walker.ground and abs(h - ground) < 5]
+        gaps.append(round(min((h - ground for h in floors), key=abs), 2) if floors else None)
+    expect(None not in gaps and max(map(abs, gaps)) < 0.9,
+           f"in the files, all 6 ends are on their banks: {gaps} yd above the ground")
+
+    def way(a, b, **more):
+        said = server.ok("find_route", map=name, **{"from": a, "to": b}, **more)
+        return said, [tuple(map(float, m)) for m in re.findall(r"^  (\S+), (\S+), ([-\d.]+)", said, re.M)]
+
+    faults = []
+    for a, b in ([-130, 300], [-170, 300]), ([-170, 100], [-130, 100]), ([-325, 200], [-435, 200]):
+        said, points = way(a, b, swim=False)
+        fault = walker.walk(points) if said.startswith("Yes") else "no route"
+        length = sum(math.dist(p[:2], q[:2]) for p, q in zip(points, points[1:]))
+        if fault or length > 1.15 * math.dist(a, b):
+            faults.append((a, fault, length))
+    expect(not faults, f"routes lead over them and can be walked in the files; faults: {faults}")
+    said, points = way([-150, 330, 16], [-150, 270, 16])
+    # The swimmer's head is above the water, and its feet a yard and a half below.
+    stuck = [(p, q) for p, q in zip(points, points[1:]) for up in (-1.4, -0.7, 0, 0.4)
+             if any(walker.hits([a + (b - a) * i / 200 + (up if k == 2 else 0) for k, (a, b) in enumerate(zip(p, q))],
+                                [a + (b - a) * (i + 1) / 200 + (up if k == 2 else 0) for k, (a, b) in enumerate(zip(p, q))])
+                    for i in range(200))]
+    length = sum(math.dist(p, q) for p, q in zip(points, points[1:]))
+    expect(said.startswith("Yes: 0 yd on foot") and length < 66 and all(p[2] < 16.1 for p in points) and not stuck,
+           f"players swim {length:.0f} yd under the bridge, with nothing solid in the way: {stuck}")
+
+    # The barrel stays on the deck when the tilt, the place and the direction change.
+    def barrel():
+        # Beside it, because the server lists its top where it stands.
+        text = server.ok("inspect", map=name, points=[[spot[0], spot[1] + 1.5, 21]])
+        place = float(re.search(r"from object-8 .*, on building-6 at (\S+) yd", text)[1])
+        floors = [float(z) for z in re.findall(r"floor of building-6 at (\S+) yd", text)]
+        return min(abs(z - place) for z in floors)
+    spot, off = [-150, 102], []
+    off.append(barrel())
+    server.ok("change_feature", **at, id="level-4", set={"points": [[-175, 100, 18.5]]})
+    off.append(barrel())
+    said = server.ok("change_feature", **at, id="building-6", set={"between": [[-137, 400], [-163, 400]]})
+    spot = [-150, 398]
+    off.append(barrel())
+    expect("moved with it: object-8" in said and max(off) < 0.15 and "WARNING" not in said,
+           f"a barrel on a bridge moves, turns and tilts with it: {off} yd off")
+
+    said = server.ok("add_features", **at, features=[{**bridge, "between": [[-290, 450], [-250, 450]]}])
+    warning = re.search(r"WARNING building-9 is 26\.0 yd long .*7\.0 yd short at each end;.*fit better: (\S.*?\.wmo)", said)
+    expect(warning, "a bridge that is too short gets a warning")
+    said = server.ok("change_feature", **at, id="building-9", set={"model": warning[1] if warning else BRIDGE})
+    expect("yd short" not in said, "one that the warning names doesn't")
+
+    server.ok("remove_features", **at, ids=["building-9"])
+    server.ok("change_feature", **at, id="level-4", set={"points": [[-175, 100, 26]]})
+    said = server.ok("add_features", **at, features=[{**bridge, "between": [[-137, 100], [-163, 100]]}])
+    warning = re.search(r"WARNING building-10 would need a tilt of 1\d\.\d degrees.* width (\d+) would help: "
+                        r"with points \[\[(\S+), (\S+), (\S+)\]\] to raise the lower bank", said)
+    expect(warning and "can't walk across" in said, "a bank that is too high gets a warning")
+    if warning:
+        width, *point = map(float, warning.groups())
+        said = server.ok("add_features", **at, features=[{"kind": "level", "points": [point], "width": width, "edge": 1}])
+        expect("need a tilt" not in said and "can't walk across" not in said,
+               "the level that the warning asks for is enough")
+
+    # A river bed that is too low for the posts, which reach 8.1 yards below the ends.
+    server.ok("remove_features", **at, ids=["building-10"])
+    said = server.ok("change_feature", **at, id="level-1", set={"points": [[-150, 600, 8], [-150, -100, 8]]})
+    warning = re.search(r"WARNING building-5 has piers .* up to (\S+) yd above it, .* them (\S+) yd high", said)
+    expect(warning and 3.3 < float(warning[1]) < 4.3 and said.count("has piers") == 2 and "building-7 has piers" not in said,
+           "posts that don't reach the river bed get a warning, and a rope bridge doesn't")
+    bed = float(warning[2]) if warning else 0
+    said = server.ok("change_feature", **at, id="level-1", set={"points": [[-150, 600, bed], [-150, -100, bed]]})
+    expect("has piers" not in said, "the height that the warning asks for is enough")
+
+    # Its deck isn't level across, so ground would show between its first planks.
+    server.ok("create_map", map="Planks", label="build", id=907, name="Planks", tiles=[tile], base_height=20,
+              base_texture=GROUND + "elwynngrassbase.blp")
+    server.ok("add_features", map="Planks", label="build", features=[
+        {"kind": "level", "points": [[-150, 600, 13], [-150, -100, 13]], "width": 16, "edge": 3},
+        {"kind": "building", "model": PLANKS, "between": [[-136.7, 450], [-163.3, 450]]},
+        {"kind": "building", "model": BRIDGE, "between": [[-137, 330], [-163, 330]]}])
+    server.ok("build_map", map="Planks")
+    files = Files(os.path.join(root, "out", "Planks"), "Planks", [tile])
+    _, groups = read_buildings(client, binary, {PLANKS, BRIDGE})
+    walker, above = HillWalker(files, {p: [t for g in some for t in triangles(g)] for p, some in groups.items()}), []
+    for y in 450, 330:
+        for x, way in (-137.2, -1), (-162.8, 1):
+            for i in range(6):
+                for j in range(-12, 13):
+                    spot = x + way * i / 4, y + j / 4
+                    floors = [h for h, stands in walker.surfaces(*spot) if stands and h != walker.ground]
+                    above += [max(floors) - walker.ground] if floors else []
+    expect(len(above) > 500 and 0.03 < min(above) < 0.2,
+           f"no ground shows between the first planks, which are at least {min(above):.2f} yd above it")
+
+    for what, change, why in [
+        ("a bridge with a place of its own", {"between": [[0, 0], [30, 0]], "at": [0, 0], "facing": 9}, "leave out at, facing"),
+        ("a building without a place", {}, "between"),
+        ("a bridge of 3 yards", {"between": [[0, 0], [3, 0]]}, "5 yards apart"),
+    ]:
+        said, worked = server.call("add_features", **at, features=[{**bridge, **change}])
+        expect(not worked and why in said, f"add_features refuses {what}")
+    said = server.ok("add_features", **at, features=[{"kind": "building", "model": ROPE_BRIDGE, "at": [-250, 500]}])
+    expect("is a bridge whose ends are" in said, "a bridge placed by its origin gets a hint")
+    listed = server.ok("find_assets", kind="building", words="elwynnwidebridge")
+    expect("a bridge, 26.0 yd from end to end" in listed and "at most 8 yd below" in listed,
+           "find_assets says how long a bridge is, and how far its piers reach")
+
+    # The game shows things under a yard only within 30 yards of the camera.
+    sizes = {}
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run([binary, "extract", client, folder, BARREL], check=True, stdout=subprocess.DEVNULL)
+        box = check.unpack("6f", check.read(folder, BARREL), 0xA0)
+    longest = max(box[k + 3] - box[k] for k in range(3))
+    server.ok("add_features", map="Planks", label="barrels", features=[
+        {"kind": "object", "model": BARREL, "at": [-50, 100 + 10 * i], "scale": scale}
+        for i, scale in enumerate((1, 0.95, 1.2, 0.5))])
+    server.ok("build_map", map="Planks")
+    for _, x, y, *_, scale in Files(os.path.join(root, "out", "Planks"), "Planks", [tile]).models.values():
+        sizes[round((y - 100) / 10)] = scale * longest
+    expect(longest < 1 and all(1.02 < sizes[i] < 1.04 for i in (0, 1))
+           and abs(sizes[2] - 1.2 * longest) < 0.01 and abs(sizes[3] - 0.5 * longest) < 0.01,
+           f"barrels just under a yard are a bit larger in the files, others aren't: {sizes}")
+    listed = server.ok("find_assets", kind="model", words="passivedoodads/bottle")
+    listed += server.ok("find_assets", kind="model", words="bottle01")
+    barrel = server.ok("find_assets", kind="model", words="passivedoodads/barrel/barrel01")
+    expect("within 30 yd of the camera" in listed and "of the camera" not in barrel,
+           "find_assets says that a bottle doesn't show from afar")
+
+
 def road_distance(x, y):
     best = math.inf
     for (ax, ay), (bx, by) in zip(ROAD, ROAD[1:]):
@@ -1246,6 +1419,7 @@ def main():
             village = pool.submit(test_buildings, Server(binary, client, root))
             floors = pool.submit(test_floors, Servers(4, binary, client, root), client, binary)
             things = pool.submit(test_things, Server(binary, client, root), root, client, binary)
+            bridges = pool.submit(test_bridges, Server(binary, client, root), root, client, binary)
             trunks = pool.submit(test_trunks, Server(binary, client, root), root, client, binary)
             for w in work:
                 expect(*w.result())
@@ -1253,6 +1427,7 @@ def main():
             floors.result()
             things.result()
             trunks.result()
+            bridges.result()
 
         things = {u: m for u, m in before.models.items() if u > len(added)}
         counts = [int(n) for n in re.findall(r"scatter-\d+: (\d+) things", summary)]
