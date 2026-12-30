@@ -4,7 +4,7 @@ Generates World of Warcraft 3.3.5a maps from code, with the aim of letting an AI
 
 A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, ground textures and objects. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
 
-`maps/MapgenTest.json` is a one-tile test map. An earlier version of it, made without a spec, loads in the 3.3.5a client on an AzerothCore server. Buildings (WMOs), water and minimap images aren't supported yet, and a map can have at most 16 tiles.
+`maps/MapgenTest.json` is a one-tile test map. It was made over MCP and works in the 3.3.5a client on an AzerothCore server. Buildings (WMOs), water and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
 
 ## Set up
 

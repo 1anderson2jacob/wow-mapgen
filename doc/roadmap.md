@@ -1,0 +1,134 @@
+# wow-mapgen — Roadmap
+
+Dec 29, 2026 · written after milestone 1. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+
+## Overview
+
+An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human intervention. Milestone 1 proved the whole path on one tile: an agent made it over MCP, and it works in the real client. Milestone 2 is a small zone built from a short description.
+
+**Requirements** (the user's)
+
+- The agent understands what it has built without depending on screenshots. If that needs new tooling, we build it.
+- The agent never has to operate a mouse.
+- Eventually, an app to view maps, select parts and tell the agent what to change about the selection, or about the whole map.
+- Review is optional, never a blocking step.
+
+**Decisions so far**
+
+- Write the map files directly instead of automating Noggit, whose scripts are brushes driven by the mouse. **[impl]**
+- Language: Rust, on `warcraft-rs` pinned to one commit. **[impl]**
+- The spec is the source of truth. Game files are always generated from it, never edited. **[impl]**
+- Server core: AzerothCore.
+- Lighting is chosen per map, when making a real map (the user, 29 Dec 2026). Until then maps copy Eastern Kingdoms' light.
+- Choices such as the viewer are the user's: ask, don't settle them.
+
+The milestones and their order are Claude's proposal, not decisions the user has made one by one.
+
+## Verified facts
+
+These took testing to find out, so don't assume otherwise without a new test.
+
+**Client**
+
+- Players can't walk up slopes steeper than about 50°. On the test ridge, the user stopped where the ground goes from 43–45° to 53° (29 Dec 2026).
+- A map without a map-wide row in `Light.dbc` shows a bright green haze. Copying another map's row fixes it (confirmed in game).
+- `Map.dbc` exists only in the locale archives, so the patch must be `Data/enUS/patch-enUS-4.MPQ` to outrank the stock ones.
+
+**Map files**
+
+- A placed model's rotation counts counterclockwise from south. Each chunk lists every model whose bounding box touches it. This reproduces the lists for all 3,286 models on three stock tiles.
+- 4-bit texture layers are drawn over each other in order, and a chunk holds at most 4 textures.
+- Two stock Azeroth tiles hold 760 and 1,243 models. Our test tile holds one.
+
+**AzerothCore**
+
+- Its pathing data allows slopes up to 60°, so creatures may cross some that players can't.
+- After any change to ground or objects, the server needs new files for that map as well as the client patch. Run `map_extractor` and `vmap4_extractor` on a client with the patch installed, then `vmap4_assembler`, then `mmaps_generator <map id> --config <mmaps-config.yaml>`. Copy the map's files from `maps`, `vmaps` and `mmaps` into the server's data folder.
+- Don't use `apps/extractor/extractor.sh` for this: it deletes the existing data folders first.
+
+## Foundations
+
+The original plan named six things to design in from the start, because adding them later is expensive.
+
+| Foundation | Status |
+| --- | --- |
+| Stable ids for every feature and placed object | **[impl]** for everything in the spec. Forests need ids for each tree (2a). |
+| Provenance: which features shaped each spot | Partly. `inspect` and `find_route` work it out for ground height on request, but not for textures, and nothing is recorded per chunk. |
+| A seed per feature, so changing one doesn't reshuffle the others | **[impl]** for noise, the only random feature so far. |
+| Revisions with diff and undo | Not built (2b). Git is the only history. |
+| Overrides and locks: local tweaks, and approved areas later runs leave alone | Not built. Moving one tree in a forest (2a) is the first override. Locks come with the review app. |
+| Rebuilding only what changed, with a list of changed chunks | Not built. Five tiles take about 3 s to rebuild, so it can wait for bigger maps or the review app. |
+
+## Milestone 2: a small zone from a short description
+
+You write something like "a wooded valley with a lake and a small village", and the agent builds it on about four tiles.
+
+**Done when:** the agent builds such a zone from one paragraph, with no help and no screenshots. The checkers pass, `find_route` confirms that every place meant to be reached can be, and the user walks it in the client.
+
+| Step | What it adds | Done when |
+| --- | --- | --- |
+| **2a Forests and ground cover** | One spec entry fills an area with trees, rocks or bushes at a given density, keeping off roads and steep slopes. The client's own grass is turned on. | Hundreds of objects come from one entry. Moving or removing one tree leaves the rest in place. |
+| **2b Revisions and undo** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
+| **2c Water** | Lakes, rivers and coast. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
+| **2d Buildings** | WMO buildings, with their doors, floors and stairs. Bridges become possible. | A player can walk into a building the agent placed, and `find_route` gives the same way in. |
+
+2d is the hardest step: the walkability check knows only one ground height per spot, and buildings have several floors.
+
+## Review app (after milestone 2)
+
+The flow: open a map, select something, type a change, compare before and after, then accept, refine or undo. The design below is proposed, apart from the user's requirements above.
+
+- The app and the agent use the same map service and revisions. Neither edits files directly.
+- A selection is sent as data: map, revision, area, and the ids of the features and objects in it.
+- Every request has a scope that the app shows: a selection, a feature type, a zone or the whole map. With nothing selected, it is the whole map.
+- Before a whole-map change, the agent shows a short plan. Afterwards the app shows what changed, and one undo reverses all of it.
+- Locked areas stay as they are, and conflicts with local tweaks are reported.
+- The checks run on every requested change.
+
+**Viewer** (open, the user's choice)
+
+| | Web viewer | Noggit Red fork |
+| --- | --- | --- |
+| Drawing 3.3.5 maps | Must be built or adapted | Already there |
+| Selecting, requesting, comparing | Built for this purpose | Added to a large Qt/C++ codebase |
+| Drawing maps for the agent, with no window | Possible with the same renderer | No such mode found |
+| Hand edits | Only through the spec | Noggit's tools would bypass the spec, so they must be disabled or their changes imported |
+| License | Free choice | GPL3 |
+
+Claude leans web, because the app is mostly about selecting, requesting and comparing. Noggit is better if the true in-game look matters most early on. The Noggit facts come from an older public fork, so recheck them before choosing.
+
+## Risks, open questions, roadmap
+
+The largest risk is quality: a map can pass every check and still look empty or artificial, and the agent can't see that.
+
+**Risks**
+
+- Maps look artificial: compare object density, slopes and texture use with stock zones. Later, add images drawn without a window for the agent to review.
+- The agent's answers and the game files drift apart: checkers that share no code with the generator read the built files.
+- Client and server get different versions of a map: extract the server files from the same build that goes into the client. This nearly went wrong on 29 Dec 2026, when a map changed between testing and installing.
+- `warcraft-rs` changes or has faults: it is pinned to one commit, and its output is compared with stock files.
+- Maps outgrow full rebuilds: maps are capped at 16 tiles until only changed parts are rebuilt.
+
+**Open questions**
+
+- [ ] Web viewer or Noggit fork?
+- [ ] Does a "complete map" include creatures, NPCs and quests? They live in AzerothCore's database, not in the map files, so they would be separate work.
+- [ ] Should installing a map be one command or MCP tool? It takes many manual steps today (see Verified facts), and a run with no human needs it.
+- [x] Does the 3.3.5a client load our files? Yes: ground, textures, light, collision and the patch all work (29 Dec 2026).
+- [x] Do server and agent agree on where players can walk? Yes: AzerothCore's pathing data gives the same two areas on the test map, within 1% in size.
+
+**Testing**
+
+- Rust unit tests for the spec, ground, routes, models and DBC files.
+- `tools/check.py` and `tools/check_mpq.py` run on every build. Each new rule must also pass on stock maps, or the rule is wrong.
+- AzerothCore's extraction and pathing tools, as a second opinion on walkability.
+- In game: the user reports results.
+
+**Roadmap**
+
+1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
+2. A small zone from a short description: 2a forests and ground cover (next), 2b revisions and undo, 2c water, 2d buildings.
+3. Review app, with minimap images, since both need maps drawn from above.
+4. Later: more than 16 tiles, and several maps in one patch.
+
+Out of scope for now: creatures, NPCs and quests, until the question above is answered.
