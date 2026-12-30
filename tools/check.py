@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Checks a generated map without using the Rust code or its libraries.
+
+usage: check.py <project folder> <map name>
+
+Reads the map's files as raw bytes, so a fault in the writer can't hide itself.
+Also works on files extracted from the client, which shows whether a check is
+right in the first place. Exits with 1 if anything is wrong.
+"""
+import math
+import os
+import struct
+import sys
+
+TILE = 533.33333
+CHUNK = TILE / 16
+CELL = TILE / 128
+WALKABLE = math.tan(math.radians(50))
+
+errors = []
+
+
+def err(message):
+    errors.append(message)
+
+
+def read(*parts):
+    with open(os.path.join(*parts), "rb") as f:
+        return f.read()
+
+
+def unpack(fmt, data, at):
+    return struct.unpack_from("<" + fmt, data, at)
+
+
+def magic(data, at):
+    return data[at:at + 4][::-1].decode("latin1")
+
+
+def chunks(data, name):
+    """Top-level chunks as {magic: (offset of payload, size)}, first of each."""
+    found, at = {}, 0
+    while at + 8 <= len(data):
+        size = unpack("I", data, at + 4)[0]
+        found.setdefault(magic(data, at), (at + 8, size))
+        at += 8 + size
+    if at != len(data):
+        err(f"{name}: chunks end at {at}, file ends at {len(data)}")
+    return found
+
+
+def strings(data, span):
+    return [s.decode("latin1") for s in data[span[0]:sum(span)].split(b"\0") if s]
+
+
+def check_wdt(root, name):
+    data = read(root, "World", "Maps", name, name + ".wdt")
+    c = chunks(data, "WDT")
+    for need, size in (("MVER", 4), ("MPHD", 32), ("MAIN", 64 * 64 * 8)):
+        if c.get(need, (0, -1))[1] != size:
+            err(f"WDT: {need} missing or not {size} bytes")
+    if unpack("I", data, c["MVER"][0])[0] != 18:
+        err("WDT: version is not 18")
+    flags = unpack("I", data, c["MPHD"][0])[0]
+    tiles = [(i % 64, i // 64) for i in range(4096)
+             if unpack("I", data, c["MAIN"][0] + i * 8)[0] & 1]
+    print(f"WDT: chunks {list(c)}, flags {flags:#x}, {len(tiles)} tile(s)")
+    return flags, tiles
+
+
+def check_wdl(root, name, tiles):
+    """Returns the 17x17 corner heights of each tile, from the distant terrain."""
+    d = read(root, "World", "Maps", name, name + ".wdl")
+    c = chunks(d, "WDL")
+    corners = {}
+    for i in range(4096):
+        at = unpack("I", d, c["MAOF"][0] + 4 * i)[0]
+        if not at:
+            continue
+        if magic(d, at) != "MARE" or unpack("I", d, at + 4)[0] != 1090:
+            err(f"WDL: offset {i} does not point at a height chunk")
+            continue
+        corners[i % 64, i // 64] = unpack("289h", d, at + 8)
+    print(f"WDL: chunks {list(c)}, {len(corners)} tile(s)")
+    if set(corners) != set(tiles):
+        err("WDL: lists different tiles than the WDT")
+    return corners
+
+
+def check_dbc(root, name):
+    path = os.path.join(root, "DBFilesClient", "Map.dbc")
+    if not os.path.exists(path):
+        print("Map.dbc: not in this folder, skipped")
+        return
+    d = read(path)
+    rows, cols, size, strsize = unpack("4I", d, 4)
+    start = 20 + rows * size
+    if d[:4] != b"WDBC" or (cols, size) != (66, 264) or len(d) != start + strsize:
+        return err("Map.dbc: header doesn't match the file")
+
+    def text(at):
+        return d[start + at:d.index(b"\0", start + at)].decode("utf8")
+
+    maps = [unpack("66I", d, 20 + i * size) for i in range(rows)]
+    if len({m[0] for m in maps}) != rows:
+        err("Map.dbc: duplicate map ids")
+    ours = [m for m in maps if text(m[1]) == name]
+    if len(ours) != 1:
+        return err(f"Map.dbc: {len(ours)} rows for {name}")
+    m = ours[0]
+    print(f"Map.dbc: {rows} rows, id {m[0]} = {text(m[1])!r} shown as {text(m[5])!r}, "
+          f"type {m[2]}, loading screen {m[57]}")
+    check_light(root, m[0])
+
+
+def check_light(root, map_id):
+    path = os.path.join(root, "DBFilesClient", "Light.dbc")
+    if not os.path.exists(path):
+        print("Light.dbc: not in this folder, skipped")
+        return
+    d = read(path)
+    rows, cols, size, strsize = unpack("4I", d, 4)
+    if d[:4] != b"WDBC" or (cols, size) != (15, 60) or len(d) != 20 + rows * size + strsize:
+        return err("Light.dbc: header doesn't match the file")
+    lights = [unpack("2I5f8I", d, 20 + i * size) for i in range(rows)]
+    if len({r[0] for r in lights}) != rows:
+        err("Light.dbc: duplicate light ids")
+    wide = [r for r in lights if r[1] == map_id and r[2:5] == (0, 0, 0)]
+    if len(wide) != 1:
+        return err(f"Light.dbc: {len(wide)} map-wide lights for map {map_id}, expected 1")
+    print(f"Light.dbc: {rows} rows, map-wide light {wide[0][0]} uses settings {wide[0][7:12]}")
+
+
+def check_adt(root, name, tx, ty, big_alpha, corners):
+    label = f"{name}_{tx}_{ty}.adt"
+    d = read(root, "World", "Maps", name, label)
+    c = chunks(d, label)
+    mhdr = c["MHDR"][0]
+    names = "MCIN MTEX MMDX MMID MWMO MWID MDDF MODF".split()
+    for i, n in enumerate(names):
+        at = mhdr + unpack("I", d, mhdr + 4 + 4 * i)[0]
+        if magic(d, at) != n:
+            err(f"{label}: MHDR offset for {n} points at {magic(d, at)!r}")
+    textures, models = strings(d, c["MTEX"]), strings(d, c["MMDX"])
+    if any("/" in s for s in textures + models):
+        err(f"{label}: forward slash in an asset path")
+
+    doodads = [unpack("II3f3fHH", d, c["MDDF"][0] + i * 36)
+               for i in range(c["MDDF"][1] // 36)]
+    uids = [p[1] for p in doodads]
+    if len(set(uids)) != len(uids):
+        err(f"{label}: duplicate doodad unique ids")
+    if any(p[0] >= c["MMID"][1] // 4 for p in doodads):
+        err(f"{label}: doodad points past the model list")
+
+    grid = [[None] * 129 for _ in range(129)]
+    gap, bad_offsets, bad_normals, listed, layers = 0.0, [], 0, {}, []
+    for i in range(256):
+        p = unpack("I", d, c["MCIN"][0] + 16 * i)[0]
+        if magic(d, p) != "MCNK":
+            err(f"{label}: MCIN entry {i} does not point at a chunk")
+            continue
+        b = p + 8
+        _, ix, iy, n_layers, n_refs = unpack("5I", d, b)
+        oh, on, ol, orf, oa, sa = unpack("6I", d, b + 0x14)
+        for n, at in (("MCVT", oh), ("MCNR", on), ("MCLY", ol), ("MCRF", orf), ("MCAL", oa)):
+            if magic(d, p + at) != n:
+                bad_offsets.append((n, i))
+        # The header must place the chunk where the file name says it is.
+        north, west, base = unpack("3f", d, b + 0x68)
+        want = ((32 - ty) * TILE - iy * CHUNK, (32 - tx) * TILE - ix * CHUNK)
+        if max(abs(north - want[0]), abs(west - want[1])) > 0.1:
+            err(f"{label}: chunk {ix},{iy} is at {north:.1f},{west:.1f}, not "
+                f"{want[0]:.1f},{want[1]:.1f}")
+        for k in range(n_layers):
+            tex, fl, ofs, _ = unpack("4I", d, p + ol + 8 + 16 * k)
+            if tex >= len(textures):
+                err(f"{label}: chunk {ix},{iy} uses texture {tex} of {len(textures)}")
+            if k and not fl & 0x200:  # uncompressed alpha
+                if ofs + (4096 if big_alpha else 2048) > sa - 8:
+                    err(f"{label}: chunk {ix},{iy} layer {k} alpha runs out of data")
+        layers.append(n_layers)
+        for k in range(n_refs):
+            ref = unpack("I", d, p + orf + 8 + 4 * k)[0]
+            listed.setdefault(ref, []).append((ix, iy))
+        hs = unpack("145f", d, p + oh + 8)
+        # Compare stored normals (north, west, up) with the actual slope.
+        for r in range(1, 8):
+            for k in range(1, 8):
+                j = r * 17 + k
+                ds = (hs[j + 17] - hs[j - 17]) / (2 * CELL)
+                de = (hs[j + 1] - hs[j - 1]) / (2 * CELL)
+                length = math.sqrt(ds * ds + de * de + 1)
+                n = [v / 127 for v in unpack("3b", d, p + on + 8 + 3 * j)]
+                if (n[0] * ds + n[1] * de + n[2]) / length < 0.8:
+                    bad_normals += 1
+        for r in range(9):
+            for k in range(9):
+                v, y, x = base + hs[r * 17 + k], iy * 8 + r, ix * 8 + k
+                if grid[y][x] is not None:
+                    gap = max(gap, abs(grid[y][x] - v))
+                grid[y][x] = v
+    if bad_offsets:
+        err(f"{label}: {len(bad_offsets)} bad chunk offsets, first {bad_offsets[:3]}")
+    if gap > 0.01:
+        err(f"{label}: chunk edges differ by up to {gap:.3f} yd")
+    if corners:
+        drop = [grid[r * 8][k * 8] - corners[r * 17 + k] for r in range(17) for k in range(17)]
+        if min(drop) < -0.01 or max(drop) > 1.01:
+            err(f"{label}: distant terrain is off by {min(drop):.1f}..{max(drop):.1f} yd")
+    share = bad_normals / (256 * 49)
+    if share > 0.02:
+        err(f"{label}: {share:.1%} of normals disagree with the slope")
+
+    offsets, missing = [], 0
+    for i, p in enumerate(doodads):
+        east, up, south = p[2] - tx * TILE, p[3], p[4] - ty * TILE
+        if not (0 <= east < TILE and 0 <= south < TILE):
+            continue  # belongs to a neighbour and only overlaps this tile
+        if (int(east / CHUNK), int(south / CHUNK)) not in listed.get(i, []):
+            missing += 1
+        offsets.append(up - grid[round(south / CELL)][round(east / CELL)])
+    if missing:
+        err(f"{label}: {missing} doodad(s) not listed by the chunk they stand in")
+
+    print(f"{label}: {len(d)} bytes, chunks {list(c)}")
+    print(f"  textures {len(textures)}, layers per chunk {min(layers)}-{max(layers)}, "
+          f"seam gap {gap:.5f} yd, normals off {share:.2%}")
+    if offsets:
+        print(f"  doodads {len(offsets)} on this tile, origin minus ground "
+              f"{min(offsets):.1f}..{max(offsets):.1f} yd")
+    flat = [v for row in grid for v in row]
+    regions = walkable_regions(grid)
+    print(f"  height {min(flat):.1f}..{max(flat):.1f} yd, walkable "
+          f"{sum(r[0] for r in regions) / 128 ** 2:.1%}, {len(regions)} separate region(s)")
+    for n, a, z in regions[:3]:
+        print(f"    {n} cells, {a:.0f}-{z:.0f} yd from the north edge")
+
+
+def walkable_regions(g):
+    ok = [[math.hypot(g[y + 1][x] - g[y][x], g[y][x + 1] - g[y][x]) / CELL < WALKABLE
+           for x in range(128)] for y in range(128)]
+    regions = []
+    for y0 in range(128):
+        for x0 in range(128):
+            if not ok[y0][x0]:
+                continue
+            ok[y0][x0] = False
+            stack, rows = [(y0, x0)], []
+            while stack:
+                y, x = stack.pop()
+                rows.append(y)
+                for v, u in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                    if 0 <= v < 128 and 0 <= u < 128 and ok[v][u]:
+                        ok[v][u] = False
+                        stack.append((v, u))
+            regions.append((len(rows), min(rows) * CELL, max(rows) * CELL))
+    return sorted(regions, reverse=True)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    root, name = sys.argv[1:]
+    check_dbc(root, name)
+    flags, tiles = check_wdt(root, name)
+    corners = check_wdl(root, name, tiles)
+    here = [t for t in tiles
+            if os.path.exists(os.path.join(root, "World", "Maps", name, "%s_%d_%d.adt" % (name, *t)))]
+    if len(here) != len(tiles):
+        print(f"{len(tiles) - len(here)} listed tile(s) have no file in this folder")
+    if not here:
+        err("no tile listed in the WDT has a file here")
+    for tx, ty in here:
+        check_adt(root, name, tx, ty, flags & 4, corners.get((tx, ty)))
+    for e in errors[:20]:
+        print("ERROR", e)
+    print("FAILED" if errors else "OK")
+    sys.exit(bool(errors))
+
+
+if __name__ == "__main__":
+    main()

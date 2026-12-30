@@ -1,0 +1,11 @@
+[package]
+name = "wow-mapgen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+wow-adt = { git = "https://github.com/wowemulation-dev/warcraft-rs", rev = "476dd2786cb414e1e4e603ec5ca291d7917ad44c" }
+wow-mpq = { git = "https://github.com/wowemulation-dev/warcraft-rs", rev = "476dd2786cb414e1e4e603ec5ca291d7917ad44c" }
+wow-wdt = { git = "https://github.com/wowemulation-dev/warcraft-rs", rev = "476dd2786cb414e1e4e603ec5ca291d7917ad44c" }
