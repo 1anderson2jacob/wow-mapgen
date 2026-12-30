@@ -4,7 +4,7 @@
 use crate::ground::{HEAD, clip};
 use anyhow::{Context, Result, ensure};
 
-type Point = [f64; 3];
+pub type Point = [f64; 3];
 
 pub struct Model {
     /// Lowest and highest corner, in the model's own axes (front, left, up).
@@ -96,7 +96,8 @@ impl Model {
     }
 }
 
-/// An object or a scattered thing from the spec, set down on the ground.
+/// An object, a building or a scattered thing from the spec, set down on the
+/// ground.
 #[derive(Clone)]
 pub struct Placed<'a> {
     pub id: String,
@@ -108,7 +109,22 @@ pub struct Placed<'a> {
     pub at: Point,
     /// Degrees counterclockwise from north.
     pub facing: f64,
+    /// Degrees that it leans to the front and to the right. Only for buildings.
+    pub lean: [f64; 2],
     pub scale: f64,
+    /// The number of its furniture set, if it is a building.
+    pub building: Option<u16>,
+}
+
+/// Turns a point around the origin. One row for each world axis.
+#[derive(Clone, Copy)]
+pub struct Turn([Point; 3]);
+
+impl Turn {
+    pub fn apply(&self, p: Point) -> Point {
+        self.0
+            .map(|row| row[0] * p[0] + row[1] * p[1] + row[2] * p[2])
+    }
 }
 
 impl Placed<'_> {
@@ -116,44 +132,98 @@ impl Placed<'_> {
     /// and taken as a box. None if nothing is solid.
     pub fn distance(&self, x: f64, y: f64) -> Option<f64> {
         let [lo, hi] = self.model.foot?;
+        Some(self.distance_to_box(lo, hi, x, y))
+    }
+
+    /// Yards from a point to the box around the whole model, seen from above.
+    pub fn distance_to_bounds(&self, x: f64, y: f64) -> f64 {
+        let [lo, hi] = self.model.bounds;
+        self.distance_to_box([lo[0], lo[1]], [hi[0], hi[1]], x, y)
+    }
+
+    fn distance_to_box(&self, lo: [f64; 2], hi: [f64; 2], x: f64, y: f64) -> f64 {
         let (sin, cos) = self.facing.to_radians().sin_cos();
         let (dx, dy) = ((x - self.at[0]) / self.scale, (y - self.at[1]) / self.scale);
         let (front, left) = (cos * dx + sin * dy, cos * dy - sin * dx);
         let beyond = |v: f64, axis: usize| (lo[axis] - v).max(v - hi[axis]).max(0.0);
-        Some(beyond(front, 0).hypot(beyond(left, 1)) * self.scale)
+        beyond(front, 0).hypot(beyond(left, 1)) * self.scale
+    }
+
+    /// How the model is turned: it leans to the right, then to the front, and
+    /// then faces its way. This reproduces the boxes in Blizzard's files.
+    pub fn turn(&self) -> Turn {
+        let (sin, cos) = self.facing.to_radians().sin_cos();
+        let (sf, cf) = self.lean[0].to_radians().sin_cos();
+        let (sr, cr) = self.lean[1].to_radians().sin_cos();
+        Turn([
+            [cos * cf, cos * sf * sr - sin * cr, cos * sf * cr + sin * sr],
+            [sin * cf, sin * sf * sr + cos * cr, sin * sf * cr - cos * sr],
+            [-sf, cf * sr, cf * cr],
+        ])
+    }
+
+    /// Every solid triangle in world coordinates.
+    pub fn solid(&self) -> impl Iterator<Item = [Point; 3]> {
+        let turn = self.turn();
+        let solid = self.model.solid.iter();
+        solid.map(move |triangle| triangle.map(|p| self.to_world(turn, p)))
     }
 
     /// From the model's own axes to world coordinates.
-    pub fn to_world(&self, p: Point) -> Point {
-        let (sin, cos) = self.facing.to_radians().sin_cos();
-        let s = self.scale;
-        [
-            self.at[0] + s * (cos * p[0] - sin * p[1]),
-            self.at[1] + s * (sin * p[0] + cos * p[1]),
-            self.at[2] + s * p[2],
-        ]
+    fn to_world(&self, turn: Turn, p: Point) -> Point {
+        let p = turn.apply(p);
+        [0, 1, 2].map(|i| self.at[i] + self.scale * p[i])
     }
 
-    /// Lowest and highest world `[x, y]` the model covers. This box decides
-    /// which chunks list the model; it reproduces the lists in Blizzard's files.
-    pub fn footprint(&self) -> [[f64; 2]; 2] {
-        let [lo, hi] = self.model.bounds;
-        let mut out = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-        for corner in 0..8 {
-            let pick = |axis: usize| {
-                if corner >> axis & 1 == 0 {
-                    lo[axis]
-                } else {
-                    hi[axis]
-                }
-            };
-            let p = self.to_world([pick(0), pick(1), pick(2)]);
-            for axis in 0..2 {
-                out[0][axis] = out[0][axis].min(p[axis]);
-                out[1][axis] = out[1][axis].max(p[axis]);
-            }
+    /// The corners of the box around the model, turned with it.
+    fn corners(&self) -> [Point; 8] {
+        let (bounds, turn) = (self.model.bounds, self.turn());
+        std::array::from_fn(|corner| {
+            let p = [0, 1, 2].map(|axis| bounds[corner >> axis & 1][axis]);
+            self.to_world(turn, p)
+        })
+    }
+
+    /// Lowest and highest world x, y and z of that box.
+    pub fn extent(&self) -> [Point; 2] {
+        let corners = self.corners();
+        let first = [corners[0]; 2];
+        corners.iter().fold(first, |[lo, hi], p| {
+            [
+                [0, 1, 2].map(|i| lo[i].min(p[i])),
+                [0, 1, 2].map(|i| hi[i].max(p[i])),
+            ]
+        })
+    }
+
+    /// Whether a chunk or another square, given by its lowest and highest world
+    /// `[x, y]`, has to list this. Both rules reproduce the lists in Blizzard's
+    /// files: for a model it is the upright box around it that counts, and for
+    /// a building the box that is turned with it.
+    pub fn touches(&self, lo: [f64; 2], hi: [f64; 2]) -> bool {
+        let [least, most] = self.extent();
+        if (0..2).any(|i| least[i] > hi[i] || most[i] < lo[i]) {
+            return false;
         }
-        out
+        if self.building.is_none() {
+            return true;
+        }
+        // Two convex shapes are apart if some side of one has the other wholly
+        // beyond it.
+        let corners = self.corners();
+        let square = [lo, [lo[0], hi[1]], hi, [hi[0], lo[1]]];
+        [1, 2, 4].iter().all(|next| {
+            let side = [0, 1].map(|i| corners[*next][i] - corners[0][i]);
+            let across = |p: [f64; 2]| p[0] * side[1] - p[1] * side[0];
+            let range = |values: &mut dyn Iterator<Item = f64>| {
+                values.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(v), hi.max(v))
+                })
+            };
+            let ours = range(&mut corners.iter().map(|p| across([p[0], p[1]])));
+            let theirs = range(&mut square.iter().map(|p| across(*p)));
+            ours.0 <= theirs.1 && theirs.0 <= ours.1
+        })
     }
 }
 
@@ -171,11 +241,13 @@ mod tests {
             model: &model,
             at: [100.0, 200.0, 0.0],
             facing: 0.0,
+            lean: [0.0; 2],
             scale: 2.0,
+            building: None,
         };
-        assert_eq!(placed.footprint(), [[100.0, 198.0], [120.0, 202.0]]);
+        assert_eq!(placed.extent(), [[100.0, 198.0, 0.0], [120.0, 202.0, 10.0]]);
         placed.facing = 90.0; // west, so y grows
-        let [lo, hi] = placed.footprint();
+        let [lo, hi] = placed.extent();
         assert!((hi[1] - 220.0).abs() < 1e-9 && (lo[1] - 200.0).abs() < 1e-9);
     }
 
@@ -192,12 +264,57 @@ mod tests {
             model: &model,
             at: [100.0, 200.0, 0.0],
             facing: 90.0,
+            lean: [0.0; 2],
             scale: 2.0,
+            building: None,
         };
         assert_eq!(model.radius(), 10.0);
         let distance = |x, y| placed.distance(x, y).unwrap();
         assert!(distance(100.0, 215.0) < 1e-9);
         assert!((distance(103.0, 224.0) - 5.0).abs() < 1e-9);
         assert!((distance(100.0, 190.0) - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_building_leans_to_the_front_and_to_the_right() {
+        let model = Model::new([[0.0; 3], [10.0, 4.0, 2.0]], vec![]);
+        let mut placed = Placed {
+            id: "building-1".into(),
+            unique: 1,
+            path: "",
+            model: &model,
+            at: [0.0; 3],
+            facing: 90.0,
+            lean: [30.0, 0.0],
+            scale: 1.0,
+            building: Some(0),
+        };
+        // The front faces west and goes down.
+        let front = placed.turn().apply([10.0, 0.0, 0.0]);
+        assert!((front[1] - 8.66).abs() < 0.01 && (front[2] + 5.0).abs() < 1e-9);
+        placed.lean = [0.0, 30.0];
+        // The left side is south, and goes up.
+        let left = placed.turn().apply([0.0, 4.0, 0.0]);
+        assert!((left[0] + 3.46).abs() < 0.01 && (left[2] - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_turned_building_misses_the_corners_of_its_upright_box() {
+        let model = Model::new([[-50.0, -1.0, 0.0], [50.0, 1.0, 5.0]], vec![]);
+        let mut wall = Placed {
+            id: "building-1".into(),
+            unique: 1,
+            path: "",
+            model: &model,
+            at: [0.0; 3],
+            facing: 45.0,
+            lean: [0.0; 2],
+            scale: 1.0,
+            building: Some(0),
+        };
+        assert!(wall.touches([20.0, 20.0], [30.0, 30.0]));
+        assert!(!wall.touches([20.0, -30.0], [30.0, -20.0]));
+        wall.building = None;
+        assert!(wall.touches([20.0, -30.0], [30.0, -20.0]));
     }
 }

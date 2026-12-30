@@ -2,14 +2,15 @@
 
 Generates World of Warcraft 3.3.5a maps from code, with the aim of letting an AI agent build complete maps over MCP.
 
-A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, water, ground textures, objects and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
+A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, water, ground textures, objects, buildings and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
 
-There are two maps so far, both made over MCP and tried in the 3.3.5a client on an AzerothCore server:
+There are three maps so far, all made over MCP and tried in the 3.3.5a client on an AzerothCore server:
 
 - `maps/MapgenTest.json`: a one-tile test map with a forest and a ridge.
 - `maps/Volcano.json`: nine tiles, with a volcano in a swamp, wetlands around that, and forest around it all.
+- `maps/MapgenHouses.json`: a one-tile test map with buildings.
 
-Buildings (WMOs) and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
+The insides of buildings and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
 
 ## Set up
 
@@ -43,7 +44,7 @@ To use the server from Claude Code, put this in `.mcp.json` in this folder, with
 | `inspect` | Height, slope, water, textures, nearby objects and walkability at given points |
 | `find_route` | The way between two points, on foot or also swimming, or what blocks it |
 | `view_map` | The map as text: heights, walkable regions, water, textures or objects |
-| `find_assets` | Search the client for textures and the grass that grows on them, models and light |
+| `find_assets` | Search the client for textures and the grass that grows on them, models, buildings and light |
 | `build_map` | Generate the game files and check them |
 
 Positions are world coordinates in yards, as `.gps` shows them in game: x grows north, y grows west.
@@ -73,9 +74,25 @@ Water that stops in the open, or drops like a wall, gets a warning.
 
 ### Forests
 
-A `scatter` fills an area with trees, bushes or rocks at a given density. It keeps off steep slopes, roads, water, solid objects and what earlier scatters place.
+A `scatter` fills an area with trees, bushes or rocks at a given density. It keeps off steep slopes, roads, water, buildings, solid objects and what earlier scatters place.
 
 Each thing in it has its own id, such as `scatter-10/8849.8409`, which `inspect` shows. Changing or removing one leaves all the others where they are. So does changing the density, the area or a road: that only adds or removes things.
+
+### Buildings
+
+A `building` places a whole WMO: a house, tower, castle or ruin. `find_assets` with kind `building` lists all 1,985, with their size and furniture sets.
+
+- **Height:** a building's origin can be at its floor, under its foundation or halfway up. So each one stands as far above the ground as Blizzard usually has it, from the table in `src/buildings.tsv`, and `raise` counts from there. `find_assets` says when that height is uncertain, or a guess because no stock map uses the building.
+- **Ground:** a building needs level ground, so put a `level` under it. If one side hangs in the air or the ground comes through the floor, a warning says which `level` would fit.
+- **Furniture:** what is always there, plus one of the building's furniture sets if you name it.
+- **Leaning:** `lean_front` and `lean_right`, for ruins and wrecks. Buildings can't be scaled.
+- **Not yet:** routes lead around buildings, because their insides aren't worked out. Cellars and mines need holes in the ground, which aren't supported either.
+
+This makes the table again, in about a minute. It also places every building of Blizzard's maps again and reports how many boxes and chunk lists come out the same:
+
+```bash
+target/release/wow-mapgen survey-buildings "<client folder>" src/buildings.tsv
+```
 
 ### Textures
 
@@ -110,14 +127,14 @@ target/release/wow-mapgen extract "<client folder>" stock 'World\Maps\Azeroth\Az
 python3 tools/check.py stock Azeroth
 ```
 
-Two tests go with them. The first plants faults in a built map and makes sure `check.py` finds each one. The second makes a hilly, wooded map with water over MCP, compares the server's answers with the files, and undoes changes:
+Two tests go with them. The first plants faults in a built map and makes sure `check.py` finds each one. The second makes a hilly, wooded map with water and buildings over MCP, compares the server's answers with the files, and undoes changes:
 
 ```bash
 python3 tools/test_check.py out/MapgenTest
 python3 tools/test_server.py target/release/wow-mapgen "<client folder>"
 ```
 
-`MapgenTest` has no water, so to plant water faults as well, let the second test keep its map:
+`MapgenTest` has no water or buildings, so to plant faults in those as well, let the second test keep its map:
 
 ```bash
 python3 tools/test_server.py target/release/wow-mapgen "<client folder>" /tmp/servertest

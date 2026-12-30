@@ -209,7 +209,9 @@ impl<'a, 'b> Nearby<'a, 'b> {
     /// Only finds things whose solid parts are less than `reach` yards away.
     fn new(things: &'b [Placed<'a>], reach: f64) -> Self {
         let mut squares: HashMap<_, Vec<usize>> = HashMap::new();
-        for (i, thing) in things.iter().enumerate() {
+        // Buildings are too big to be a box: `Ground` knows their outline.
+        let small = things.iter().enumerate();
+        for (i, thing) in small.filter(|(_, t)| t.building.is_none()) {
             // The corner of the solid part's box can be this far out.
             let far = thing.model.radius() * thing.scale * std::f64::consts::SQRT_2 + reach;
             let range = |v: f64| Self::square(v - far)..=Self::square(v + far);
@@ -242,7 +244,8 @@ pub struct Things<'a> {
     pub grown: Vec<Placed<'a>>,
 }
 
-/// Places the things of one scatter. Adds to `warnings` what is allowed but
+/// Places the things of one scatter. The first of `things` are the ones that
+/// `ground` was settled with. Adds to `warnings` what is allowed but
 /// probably not intended.
 pub fn place<'a>(
     spec: &'a MapSpec,
@@ -288,7 +291,9 @@ pub fn place<'a>(
             facing: change
                 .facing
                 .unwrap_or_else(|| 360.0 * spot.roll(seed, Roll::Facing)),
+            lean: [0.0; 2],
             scale,
+            building: None,
         };
         Some((placed, slope))
     };
@@ -324,6 +329,10 @@ pub fn place<'a>(
                 (o.distance(at[0], at[1])? <= radius + clearance)
                     .then_some(scatter_id.unwrap_or(&o.id))
             })
+        });
+        let blocker = blocker.or_else(|| {
+            let building = ground.building_near(at[0], at[1], radius + scatter.clearance)?;
+            Some(&*things.placed[building].id)
         });
         match blocker {
             Some(blocker) => count(&mut outcome.kept_off, blocker),

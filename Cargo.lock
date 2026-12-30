@@ -1847,6 +1847,7 @@ dependencies = [
  "wow-adt",
  "wow-mpq",
  "wow-wdt",
+ "wow-wmo",
 ]
 
 [[package]]
@@ -1883,6 +1884,17 @@ source = "git+https://github.com/wowemulation-dev/warcraft-rs?rev=476dd2786cb414
 dependencies = [
  "bitflags",
  "thiserror",
+]
+
+[[package]]
+name = "wow-wmo"
+version = "0.8.0"
+source = "git+https://github.com/wowemulation-dev/warcraft-rs?rev=476dd2786cb414e1e4e603ec5ca291d7917ad44c#476dd2786cb414e1e4e603ec5ca291d7917ad44c"
+dependencies = [
+ "binrw",
+ "bitflags",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

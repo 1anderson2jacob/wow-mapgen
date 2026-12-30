@@ -4,7 +4,8 @@
 usage: test_check.py <build folder>
 
 The map needs a tile 31,33, such as MapgenTest and the one test_server.py keeps.
-Water faults are only planted if that tile has both a river or lake and a sea.
+Water faults are only planted if that tile has both a river or lake and a sea,
+and building faults if it has a building that reaches into another tile.
 Works on copies in a temporary folder. Exits with 1 if a fault is missed.
 """
 import os
@@ -182,6 +183,77 @@ def water_not_found(d):
     put(d, d.index(b"RDHM") + 8 + 0x28, 0)
 
 
+def buildings(d):
+    """Where each building of the tile is described."""
+    first = d.index(b"FDOM")
+    return range(first + 8, first + 8 + get(d, first + 4), 64)
+
+
+def building_lists(d):
+    """Where each chunk's count of buildings and list of them are, for the
+    chunks that have any."""
+    found = []
+    for i in range(256):
+        head = header(d, i)
+        if get(d, head + 0x38):
+            found.append((head + 0x38, part(d, i, 0x20) + 4 * get(d, head + REFS)))
+    return found
+
+
+def buildings_not_listed(d):
+    """Keeps the size of the lists right, so only the buildings are missing."""
+    for count, _ in building_lists(d):
+        head = count - 0x38
+        size = head - 8 + get(d, head + 0x20) + 4
+        put(d, size, get(d, size) - 4 * get(d, count))
+        put(d, count, 0)
+
+
+def building_count(d):
+    put(d, building_lists(d)[0][0], 0)
+
+
+def building_not_there(d):
+    put(d, building_lists(d)[0][1], 999)
+
+
+def building_elsewhere(d):
+    """Moves a box, but not what lists it."""
+    for at in list(buildings(d))[:1]:
+        for field in (32, 44):
+            put(d, at + field, get(d, at + field, "f") + 200, "f")
+
+
+def building_scaled(d):
+    put(d, buildings(d)[0] + 62, 1024, "H")
+
+
+def building_box(d):
+    swap(d, buildings(d)[0] + 32, buildings(d)[0] + 44, 12)
+
+
+def building_file(d):
+    put(d, buildings(d)[0], 99)
+
+
+def building_name(d):
+    put(d, d.index(b"DIWM") + 8, 3)
+
+
+def building_id(d):
+    """Gives a building the id of a model."""
+    put(d, buildings(d)[0] + 4, get(d, d.index(b"FDDM") + 8 + 4))
+
+
+def building_differs(d):
+    """Turns the ones that reach into another tile, on this one alone."""
+    for at in buildings(d):
+        put(d, at + 24, get(d, at + 24, "f") + 10, "f")
+
+
+BUILDING_FAULTS = [buildings_not_listed, building_count, building_not_there, building_elsewhere,
+                   building_scaled, building_box, building_file, building_name, building_id,
+                   building_differs]
 WATER_FAULTS = [water_format, water_past_chunk, water_on_dry_land, water_gap, water_depth,
                 ocean_not_at_zero, fishing_on_land, water_not_found]
 FAULTS = [
@@ -224,6 +296,11 @@ def main():
     faults = FAULTS + [(ADT, WATER_FAULTS)] * ({2, 5} <= kinds)
     if len(faults) == len(FAULTS):
         print("no river or lake and sea on this tile, so no water faults are planted")
+    boxes = [struct.unpack_from("<6f", d, at + 32) for at in buildings(d)]
+    if any(int(b[k] / check.TILE) != int(b[k + 3] / check.TILE) for b in boxes for k in (0, 2)):
+        faults.append((ADT, BUILDING_FAULTS))
+    else:
+        print("no building reaches into the next tile, so no building faults are planted")
     jobs = [(source, name, file, fault) for file, some in faults for fault in some]
     with ThreadPoolExecutor(6) as pool:
         results = list(pool.map(lambda job: try_fault(*job), jobs))

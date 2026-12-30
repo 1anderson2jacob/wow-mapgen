@@ -3,6 +3,7 @@
 
 use crate::{
     adt,
+    building::{Building, Heights},
     client::Client,
     dbc,
     grass::Grass,
@@ -30,8 +31,9 @@ use wow_mpq::ArchiveBuilder;
 const PATCH: &str = "patch-enUS-4.MPQ";
 /// Sector size is 512 << 3 = 4096 bytes, as in the stock archives.
 const PATCH_BLOCK_SIZE: u16 = 3;
-/// Models on the fullest tile in Blizzard's own maps.
+/// Models and buildings on the fullest tiles in Blizzard's own maps.
 const STOCK_MOST: usize = 3576;
+const STOCK_MOST_BUILDINGS: usize = 63;
 const MAP_DBC: &str = "DBFilesClient\\Map.dbc";
 const LIGHT_DBC: &str = "DBFilesClient\\Light.dbc";
 
@@ -39,6 +41,10 @@ pub struct Project {
     root: PathBuf,
     client: Client,
     models: HashMap<String, Model>,
+    buildings: HashMap<String, Building>,
+    /// Buildings with a set of furniture in them.
+    furnished: HashMap<(String, usize), Model>,
+    heights: Heights,
     grass: Grass,
     assets: Vec<String>,
 }
@@ -65,6 +71,9 @@ impl Project {
             grass: Grass::load(&mut client)?,
             client,
             models: HashMap::new(),
+            buildings: HashMap::new(),
+            furnished: HashMap::new(),
+            heights: Heights::load()?,
             assets: vec![],
         })
     }
@@ -195,12 +204,18 @@ impl Project {
             );
             if asset.ends_with(".m2") {
                 self.load_model(asset)?;
-            } else {
+            } else if asset.ends_with(".blp") {
                 ensure!(
                     self.client.has_shine(asset),
                     "{asset} would show as bright green in the game, because the client has no _s \
                      file with its shine; find_assets lists the textures that work"
                 );
+            }
+        }
+        for (id, feature) in &spec.features {
+            if let Feature::Building(b) = feature {
+                self.furnish(&b.model, b.furniture.as_deref())
+                    .with_context(|| format!("{id}: {}", b.model))?;
             }
         }
         let stock = dbc::maps(&self.client.read(MAP_DBC)?)?;
@@ -228,6 +243,37 @@ impl Project {
             self.models.insert(path.to_string(), model);
         }
         Ok(&self.models[path])
+    }
+
+    fn load_building(&mut self, path: &str) -> Result<&Building> {
+        if !self.buildings.contains_key(path) {
+            let building = self.client.building(path)?;
+            self.buildings.insert(path.to_string(), building);
+        }
+        Ok(&self.buildings[path])
+    }
+
+    /// Gets a building ready with one of its furniture sets, and returns the
+    /// number of that set.
+    fn furnish(&mut self, path: &str, set: Option<&str>) -> Result<usize> {
+        let set = self.load_building(path)?.set(set)?;
+        let key = (path.to_string(), set);
+        if self.furnished.contains_key(&key) {
+            return Ok(set);
+        }
+        let furniture = self.buildings[path].furniture(set);
+        let mut furniture: Vec<String> = furniture.map(|t| t.model.clone()).collect();
+        furniture.sort_unstable();
+        furniture.dedup();
+        for model in furniture {
+            // The client leaves out what it can't read, so nothing is wrong.
+            if self.client.contains(&model) {
+                let _ = self.load_model(&model);
+            }
+        }
+        let model = self.buildings[path].furnish(set, &self.models);
+        self.furnished.insert(key, model);
+        Ok(set)
     }
 
     pub fn world<'a>(&'a mut self, spec: &'a MapSpec) -> Result<World<'a>> {
@@ -260,18 +306,51 @@ impl Project {
                 self.load_model(asset)?;
             }
         }
-        let ground = Ground::new(spec);
+        let mut sets = HashMap::new();
+        for (id, feature) in &spec.features {
+            if let Feature::Building(b) = feature {
+                let set = self.furnish(&b.model, b.furniture.as_deref())?;
+                sets.insert(id.as_str(), set);
+            }
+        }
+        let mut ground = Ground::new(spec);
         let mut objects = vec![];
+        // How far above the ground each is meant to have its origin.
+        let mut usual = vec![];
         let mut warnings = ground.water.warnings.clone();
         for (id, feature) in &spec.features {
-            let Feature::Object(o) = feature else {
-                continue;
+            let at = match feature {
+                Feature::Object(o) => o.at,
+                Feature::Building(b) => b.at,
+                _ => continue,
             };
-            let [x, y] = o.at;
+            let [x, y] = at;
             let (Some(z), Some((slope, _))) = (ground.height(x, y), ground.slope(x, y)) else {
                 warnings.push(format!("{id} is off the map, so it won't appear"));
                 continue;
             };
+            let o = match feature {
+                Feature::Object(o) => o,
+                Feature::Building(b) => {
+                    let set = sets[id.as_str()];
+                    let height = self.heights.get(&b.model).map_or(0.0, |u| u.height);
+                    usual.push(height);
+                    objects.push(Placed {
+                        id: id.clone(),
+                        unique: number(id),
+                        path: &b.model,
+                        model: &self.furnished[&(b.model.clone(), set)],
+                        at: [x, y, z + height + b.raise],
+                        facing: b.facing,
+                        lean: [b.lean_front, b.lean_right],
+                        scale: 1.0,
+                        building: Some(set as u16),
+                    });
+                    continue;
+                }
+                _ => continue,
+            };
+            usual.push(0.0);
             if slope > 35.0 {
                 warnings.push(format!(
                     "{id} stands on a {slope:.0} degree slope, so one side may float"
@@ -284,9 +363,12 @@ impl Project {
                 model: &self.models[&o.model],
                 at: [x, y, z + o.raise],
                 facing: o.facing,
+                lean: [0.0; 2],
                 scale: o.scale,
+                building: None,
             });
         }
+        warnings.extend(ground.settle(&objects, &usual));
         let mut scatters = vec![];
         let by_hand = objects.len();
         let mut things = Things {
@@ -313,18 +395,25 @@ impl Project {
         for (thing, unique) in objects[by_hand..].iter_mut().zip(spec.last_feature + 1..) {
             thing.unique = unique;
         }
-        let mut per_tile: HashMap<Tile, usize> = HashMap::new();
-        for tile in objects.iter().filter_map(|o| tile_at(o.at[0], o.at[1])) {
-            *per_tile.entry(tile).or_default() += 1;
+        let mut per_tile: HashMap<(Tile, bool), usize> = HashMap::new();
+        for o in &objects {
+            if let Some(tile) = tile_at(o.at[0], o.at[1]) {
+                *per_tile.entry((tile, o.building.is_some())).or_default() += 1;
+            }
         }
         for tile in &spec.tiles {
-            let count = per_tile.get(tile).copied().unwrap_or(0);
-            if count > STOCK_MOST {
-                warnings.push(format!(
-                    "tile {},{} has {count} models, more than any tile in Blizzard's own maps \
-                     ({STOCK_MOST}), so the game may run slowly there",
-                    tile[0], tile[1]
-                ));
+            for (buildings, what, most) in [
+                (false, "models", STOCK_MOST),
+                (true, "buildings", STOCK_MOST_BUILDINGS),
+            ] {
+                let count = per_tile.get(&(*tile, buildings)).copied().unwrap_or(0);
+                if count > most {
+                    warnings.push(format!(
+                        "tile {},{} has {count} {what}, more than any tile in Blizzard's own maps \
+                         ({most}), so the game may run slowly there",
+                        tile[0], tile[1]
+                    ));
+                }
             }
         }
         Ok(World {
@@ -459,7 +548,11 @@ impl Project {
         if self.assets.is_empty() {
             self.assets = self.client.assets()?;
         }
-        let ending = if kind == "texture" { ".blp" } else { ".m2" };
+        let ending = match kind {
+            "texture" => ".blp",
+            "building" => ".wmo",
+            _ => ".m2",
+        };
         let found: Vec<String> = self
             .assets
             .iter()
@@ -475,6 +568,10 @@ impl Project {
                     models => format!("grows {}", models.join(", ")),
                 };
                 lines.push(format!("{name} ({grass})"));
+                continue;
+            }
+            if kind == "building" {
+                lines.push(self.describe_building(&name));
                 continue;
             }
             // Some old models can't be read; still list them, but say so.
@@ -498,6 +595,66 @@ impl Project {
             lines.push(format!("{name} ({about})"));
         }
         Ok((lines, total))
+    }
+
+    fn describe_building(&mut self, name: &str) -> String {
+        let usual = self.heights.get(name);
+        let b = match self.load_building(name) {
+            Ok(b) => b,
+            Err(e) => return format!("{name} (unusable: {e:#})"),
+        };
+        let size = |i: usize| b.bounds[1][i] - b.bounds[0][i];
+        let mut about = format!("{:.0} x {:.0} yd, {:.0} yd high", size(0), size(1), size(2));
+        // Far from the origin, `at` isn't where the building ends up.
+        let middle = [0, 1].map(|i| (b.bounds[0][i] + b.bounds[1][i]) / 2.0);
+        if middle[0].hypot(middle[1]) > 5.0 {
+            let side = |v: f64, plus: &str, minus: &str| {
+                format!(
+                    "{:.0} yd to the {}",
+                    v.abs(),
+                    if v > 0.0 { plus } else { minus }
+                )
+            };
+            about += &format!(
+                "; its middle is {} and {} of the origin",
+                side(middle[0], "front", "back"),
+                side(middle[1], "left", "right")
+            );
+        }
+        about += &match usual {
+            None => "; not on the ground in any stock map, so its height is a guess: the origin \
+                     goes on the ground"
+                .to_string(),
+            Some(u) => format!(
+                "; {} on stock maps{}",
+                match u.places {
+                    1 => "once".to_string(),
+                    n => format!("{n} times"),
+                },
+                if u.is_steady() {
+                    ""
+                } else {
+                    ", at very different heights, so check how it stands"
+                }
+            ),
+        };
+        if b.sets.len() > 1 {
+            let sets: Vec<String> = b.sets[1..]
+                .iter()
+                .map(|s| format!("{} ({} things)", s.name, s.things.len()))
+                .collect();
+            about += &format!("; furniture sets: {}", sets.join(", "));
+        }
+        if b.wet {
+            about += "; has water or another liquid in it, which routes don't know of";
+        }
+        if !b.is_solid() {
+            about += "; not solid";
+        }
+        if name.contains("/transports/") {
+            about += "; probably a ship or lift that the server moves";
+        }
+        format!("{name} ({about})")
     }
 
     /// Copies files out of the client, as they are.
@@ -630,11 +787,18 @@ impl World<'_> {
     }
 
     /// Objects within `radius` of a point, nearest first, with their distance.
+    /// For a building, that is to the box around it.
     pub fn objects_near(&self, x: f64, y: f64, radius: f64) -> Vec<(&Placed<'_>, f64)> {
         let mut out: Vec<_> = self
             .objects
             .iter()
-            .map(|o| (o, (o.at[0] - x).hypot(o.at[1] - y)))
+            .map(|o| {
+                let distance = match o.building {
+                    Some(_) => o.distance_to_bounds(x, y),
+                    None => (o.at[0] - x).hypot(o.at[1] - y),
+                };
+                (o, distance)
+            })
             .filter(|(_, d)| *d <= radius)
             .collect();
         out.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.unique.cmp(&b.0.unique)));

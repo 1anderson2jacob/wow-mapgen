@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 29, 2026 · updated after building 2b. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Dec 30, 2026 · updated after building 2d. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -22,6 +22,9 @@ An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human 
 - The history stays out of git, so a fresh clone starts without one (the user, 29 Dec 2026). **[impl]**
 - Server core: AzerothCore.
 - Lighting is chosen per map, when making a real map (the user, 29 Dec 2026). Until then maps copy Eastern Kingdoms' light.
+- Buildings come in three steps, 2d to 2f, and the goal is to place any building, not a chosen few (the user, 29 Dec 2026).
+- Uneven ground under a building gets a warning; nothing flattens it unasked (the user, 29 Dec 2026). **[impl]**
+- Buildings stand at the height Blizzard usually gives them (the user, 29 Dec 2026). **[impl]**
 - Choices such as the viewer are the user's: ask, don't settle them.
 
 The milestones and their order are Claude's proposal, not decisions the user has made one by one.
@@ -35,6 +38,7 @@ These took testing to find out, so don't assume otherwise without a new test.
 - Players can't walk up slopes steeper than about 50°. On the test ridge, the user stopped where the ground goes from 43–45° to 53° (29 Dec 2026).
 - A map without a map-wide row in `Light.dbc` shows a bright green haze. Copying another map's row fixes it (confirmed in game).
 - A ground texture without its `_s.blp` file shows as bright green, unless the client's `specular` setting is 0 (confirmed in game, 29 Dec 2026).
+- The client crashes while loading the character list if a character is logged out on a map that its patches no longer have (30 Dec 2026).
 - `Map.dbc` exists only in the locale archives, so the patch must be `Data/enUS/patch-enUS-4.MPQ` to outrank the stock ones.
 
 **Map files**
@@ -53,8 +57,18 @@ These took testing to find out, so don't assume otherwise without a new test.
 - The byte that darkens water is 1.722 per yard of depth for oceans and 8.971 for lakes and rivers. Fish are where all four corners of a square are at least a yard deep.
 - Stock chunks almost never hold two liquids, and AzerothCore only reads the first.
 
+**Buildings** (measured on all stock maps)
+
+- A building's rotation counts like a model's, and it leans to its right first, then to its front. This gives the same box for 9,114 of 9,343 upright and 1,817 of 1,839 leaning placements. The rest use files that never match, so they probably changed after they were placed.
+- Each chunk lists every building whose box touches it. Unlike a model's, that box is turned with the building. This gives the same lists for all but 5 of those 10,931 placements.
+- The origin is often not at ground level: the farm's is 3.1 yards below, and the guard tower's 3.3 above. 1,512 of the 1,985 buildings stand on the ground of some stock map. Of the 579 used at least three times, 387 mostly stand within a yard of their usual height.
+- Buildings can't be scaled, and none shares a unique id with a model on its tile.
+- Working doors aren't part of ordinary buildings, only the openings. This goes by the names of their furniture.
+- The fullest stock tile has 63 buildings.
+
 **AzerothCore**
 
+- Its extractor only takes the furniture set that a placement names, not the basic set that comes with it.
 - Players swim where water is deeper than 0.75 of their height, about 1.5 yards. Lava burns.
 - Its extractor lets the shared archives outrank the locale ones, unlike the client. A map with the folder name of a stock one, such as `Test`, comes out as the stock one.
 - Its pathing data allows slopes up to 60°, so creatures may cross some that players can't.
@@ -86,9 +100,11 @@ You write something like "a wooded valley with a lake and a small village", and 
 | **2a Forests and ground cover** **[impl]** | One spec entry fills an area with trees, rocks or bushes at a given density, keeping off roads and steep slopes. The client's own grass is turned on. | Hundreds of objects come from one entry. Moving or removing one tree leaves the rest in place. |
 | **2b Revisions and undo** **[impl]** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
 | **2c Water** **[impl]** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
-| **2d Buildings** | WMO buildings, with their doors, floors and stairs. Bridges become possible. | A player can walk into a building the agent placed, and `find_route` gives the same way in. |
+| **2d Buildings from the outside** **[impl]** | Any building can be placed on the ground. It is solid, scatters keep off it, and furniture can be chosen. | The buildings look right in the client, and routes lead around them. |
+| **2e Indoors** | Floors, stairs and doorways, then bridges. Things can stand on a building's floor. | A player can walk in and upstairs, and `find_route` gives the same way. |
+| **2f Underground** | Holes in the ground, for cellars, mines and caves. | A player can walk into a mine and a cellar, and `find_route` gives the same way. |
 
-2d is the hardest step: the walkability check knows only one ground height per spot, and buildings have several floors.
+2e is the hardest step: the walkability check knows only one ground height per spot, and buildings have several floors.
 
 ## Review app (after milestone 2)
 
@@ -127,6 +143,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 
 **Open questions**
 
+- [x] Do buildings stand at the right height in the client? Yes, all eight on the test map, one of them leaning and one on a hillside. A chosen furniture set shows, and furniture blocks players (the user, 30 Dec 2026).
 - [ ] Should there be deep sea that tires swimmers, to keep players from the edge of the map?
 - [x] Should 2c (water) come before 2b (undo)? Yes (the user, 29 Dec 2026).
 - [ ] Should a map have different sky, fog, zone names and music in different places? The whole map shares one of each today.
@@ -140,7 +157,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Testing**
 
 - Rust unit tests for the spec, ground, routes, models and DBC files.
-- `tools/test_check.py` and `tools/test_server.py` test the checker, the server's answers and undo.
+- `tools/test_check.py` and `tools/test_server.py` test the checker, the server's answers, buildings and undo.
 - `tools/check.py` and `tools/check_mpq.py` run on every build. Each new rule must also pass on stock maps, or the rule is wrong.
 - AzerothCore's extraction and pathing tools, as a second opinion on walkability.
 - In game: the user reports results.
@@ -148,7 +165,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings (next).
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (next), then 2f underground.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

@@ -154,7 +154,8 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         if magic(d, at) != n:
             err(f"{label}: MHDR offset for {n} points at {magic(d, at)!r}")
     textures, models = strings(d, c["MTEX"]), strings(d, c["MMDX"])
-    if any("/" in s for s in textures + models):
+    files = strings(d, c["MWMO"])
+    if any("/" in s for s in textures + models + files):
         err(f"{label}: forward slash in an asset path")
 
     doodads = [unpack("II3f3fHH", d, c["MDDF"][0] + i * 36)
@@ -164,8 +165,12 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         err(f"{label}: duplicate doodad unique ids")
     if any(p[0] >= c["MMID"][1] // 4 for p in doodads):
         err(f"{label}: doodad points past the model list")
+    buildings = [unpack("II3f3f6f4H", d, c["MODF"][0] + i * 64)
+                 for i in range(c["MODF"][1] // 64)]
+    check_buildings(d, c, buildings, uids, label)
 
     grid = [[None] * 129 for _ in range(129)]
+    holding, bad_lists = {}, 0
     gap, bad_offsets, bad_normals, listed, layers = 0.0, [], 0, {}, []
     grass, wrong_grass, clear_cells = 0, 0, 0
     for i in range(256):
@@ -219,6 +224,11 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         for k in range(n_refs):
             ref = unpack("I", d, p + orf + 8 + 4 * k)[0]
             listed.setdefault(ref, []).append((ix, iy))
+        n_buildings = unpack("I", d, b + 0x38)[0]
+        # One list holds the models and then the buildings.
+        bad_lists += unpack("I", d, p + orf + 4)[0] != 4 * (n_refs + n_buildings)
+        for k in range(n_refs, n_refs + n_buildings):
+            holding.setdefault(unpack("I", d, p + orf + 8 + 4 * k)[0], set()).add((ix, iy))
         hs = unpack("145f", d, p + oh + 8)
         # Compare stored normals (north, west, up) with the actual slope.
         for r in range(1, 8):
@@ -262,6 +272,10 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
     if missing:
         err(f"{label}: {missing} doodad(s) not listed by the chunk they stand in")
 
+    if bad_lists:
+        err(f"{label}: {bad_lists} chunk(s) list more or fewer objects than their header says")
+    check_building_lists(buildings, holding, tx, ty, label)
+
     print(f"{label}: {len(d)} bytes, chunks {list(c)}")
     print(f"  textures {len(textures)}, layers per chunk {min(layers)}-{max(layers)}, "
           f"seam gap {gap:.5f} yd, normals off {share:.2%}")
@@ -269,6 +283,8 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
     if offsets:
         print(f"  doodads {len(offsets)} on this tile, origin minus ground "
               f"{min(offsets):.1f}..{max(offsets):.1f} yd")
+    if buildings:
+        print(f"  buildings {len(buildings)}, of {len(files)} kind(s)")
     water = read_water(d, c, label)
     check_water(water, grid, label)
     flat = [v for row in grid for v in row]
@@ -277,7 +293,52 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
           f"{sum(r[0] for r in regions) / 128 ** 2:.1%}, {len(regions)} separate region(s)")
     for n, a, z in regions[:3]:
         print(f"    {n} cells, {a:.0f}-{z:.0f} yd from the north edge")
-    return grid, {p[1]: p[2:] for p in doodads}
+    return grid, {p[1]: p[2:] for p in doodads}, {p[1]: p[2:] for p in buildings}
+
+
+def check_buildings(d, c, buildings, models, label):
+    """`models` are the unique ids of the tile's models."""
+    names = unpack(f"{c['MWID'][1] // 4}I", d, c["MWID"][0])
+    first, size = c["MWMO"]
+    if any(n >= size or n and d[first + n - 1] for n in names):
+        err(f"{label}: a building's name starts in the wrong place")
+    uids = [p[1] for p in buildings]
+    if len(set(uids)) != len(uids) or set(uids) & set(models):
+        err(f"{label}: two buildings, or a building and a model, share a unique id")
+    for p in buildings:
+        if p[0] >= len(names):
+            err(f"{label}: building {p[1]} points past the list of files")
+        if any(lo >= hi for lo, hi in zip(p[8:11], p[11:14])):
+            err(f"{label}: building {p[1]} has a box without a size")
+        if p[17]:
+            err(f"{label}: building {p[1]} is scaled, which the client can't do")
+
+
+def middle(building):
+    """The middle of a building's box, east and south from the world's corner."""
+    return (building[8] + building[11]) / 2, (building[10] + building[13]) / 2
+
+
+def check_building_lists(buildings, holding, tx, ty, label):
+    """Chunks must list the buildings in them, and none that are elsewhere.
+
+    The box in the file is upright, but the one that counts is turned with the
+    building. Both have the same middle, and the turned one lies in the other.
+    """
+    if any(i >= len(buildings) for i in holding):
+        err(f"{label}: a chunk lists a building that isn't there")
+    for i, p in enumerate(buildings):
+        listed = holding.get(i, set())
+        far = [(ix, iy) for ix, iy in listed
+               if not (p[8] - 0.1 <= tx * TILE + (ix + 1) * CHUNK and tx * TILE + ix * CHUNK <= p[11] + 0.1
+                       and p[10] - 0.1 <= ty * TILE + (iy + 1) * CHUNK
+                       and ty * TILE + iy * CHUNK <= p[13] + 0.1)]
+        if far:
+            err(f"{label}: chunk {far[0]} lists building {p[1]}, which isn't near it")
+        east, south = (v - t * TILE for v, t in zip(middle(p), (tx, ty)))
+        if 0 <= east < TILE and 0 <= south < TILE:
+            if (int(east / CHUNK), int(south / CHUNK)) not in listed:
+                err(f"{label}: building {p[1]} isn't listed by the chunk its middle is in")
 
 
 def read_water(d, c, label):
@@ -394,20 +455,28 @@ def cell_shares(maps, cell):
 def check_neighbours(tiles):
     """Tiles that touch must meet at the same height and agree on shared objects."""
     pairs = 0
-    for (x, y), (grid, doodads) in tiles.items():
+    for (x, y), (grid, doodads, buildings) in tiles.items():
         for other, mine, theirs in (
                 ((x + 1, y), [row[128] for row in grid], lambda g: [row[0] for row in g]),
                 ((x, y + 1), grid[128], lambda g: g[0])):
             if other not in tiles:
                 continue
             pairs += 1
-            other_grid, other_doodads = tiles[other]
+            other_grid, other_doodads, other_buildings = tiles[other]
             gap = max(abs(a - b) for a, b in zip(mine, theirs(other_grid)))
             if gap > 0.01:
                 err(f"tiles {x},{y} and {other[0]},{other[1]} differ by {gap:.3f} yd at their edge")
             for uid in doodads.keys() & other_doodads.keys():
                 if doodads[uid] != other_doodads[uid]:
                     err(f"doodad {uid} differs between tiles {x},{y} and {other[0]},{other[1]}")
+            for uid in buildings.keys() & other_buildings.keys():
+                if buildings[uid] != other_buildings[uid]:
+                    err(f"building {uid} differs between tiles {x},{y} and {other[0]},{other[1]}")
+        for uid, p in buildings.items():
+            home = tuple(int(v / TILE) for v in middle((0, 0) + p))
+            if home in tiles and uid not in tiles[home][2]:
+                err(f"building {uid} on tile {x},{y} is missing from {home[0]},{home[1]}, "
+                    f"where its middle is")
     if pairs:
         print(f"Neighbouring tiles: {pairs} pair(s) compared")
 

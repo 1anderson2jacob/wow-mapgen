@@ -1,0 +1,102 @@
+{
+  "id": 902,
+  "name": "Mapgen Houses",
+  "tiles": [[31, 32]],
+  "base_height": 20.0,
+  "base_texture": "tileset/elwynn/elwynngrassbase.blp",
+  "light_from_map": 0,
+  "area_id": 12,
+  "last_feature": 12,
+  "features": {
+    "hill-1": {
+      "kind": "hill",
+      "note": "for the farm on a slope",
+      "at": [-450.0, 120.0],
+      "height": 28.0,
+      "radius": 90.0
+    },
+    "level-2": {
+      "kind": "level",
+      "note": "pad for the farm on the hillside",
+      "points": [[-395.0, 120.0, 26.0]],
+      "width": 32.0,
+      "edge": 8.0
+    },
+    "paint-3": {
+      "kind": "paint",
+      "note": "path past the buildings",
+      "texture": "tileset/elwynn/elwynncobblestonebase.blp",
+      "points": [[-200.0, 40.0], [-200.0, 500.0]],
+      "width": 6.0,
+      "edge": 3.0
+    },
+    "building-4": {
+      "kind": "building",
+      "note": "basic furniture only",
+      "model": "world/wmo/azeroth/buildings/human_farm/farm.wmo",
+      "at": [-150.0, 80.0],
+      "facing": 180.0
+    },
+    "building-5": {
+      "kind": "building",
+      "note": "the same with its largest furniture set",
+      "model": "world/wmo/azeroth/buildings/human_farm/farm.wmo",
+      "at": [-150.0, 130.0],
+      "facing": 180.0,
+      "furniture": "Set_D"
+    },
+    "building-6": {
+      "kind": "building",
+      "note": "origin above the ground",
+      "model": "world/wmo/azeroth/buildings/guardtower/guardtower.wmo",
+      "at": [-130.0, 215.0],
+      "facing": 180.0,
+      "furniture": "Set_B"
+    },
+    "building-7": {
+      "kind": "building",
+      "note": "large, with steps",
+      "model": "world/wmo/azeroth/buildings/nsabbey/nsabbey.wmo",
+      "at": [-120.0, 370.0],
+      "facing": 180.0
+    },
+    "building-8": {
+      "kind": "building",
+      "note": "another style",
+      "model": "world/wmo/kalimdor/buildings/orcinn/orcinn.wmo",
+      "at": [-265.0, 80.0]
+    },
+    "building-9": {
+      "kind": "building",
+      "note": "castle",
+      "model": "world/wmo/northrend/buildings/human/nd_human_bg_keep/nd_human_bg_keep.wmo",
+      "at": [-290.0, 240.0]
+    },
+    "building-10": {
+      "kind": "building",
+      "note": "leans to its front and its right",
+      "model": "world/wmo/dungeon/md_shipwreck/shipwreck_d.wmo",
+      "at": [-330.0, 420.0],
+      "facing": 60.0,
+      "lean_front": 8.0,
+      "lean_right": 20.0
+    },
+    "building-11": {
+      "kind": "building",
+      "note": "on a pad on a hillside",
+      "model": "world/wmo/azeroth/buildings/human_farm/farm.wmo",
+      "at": [-395.0, 120.0]
+    },
+    "scatter-12": {
+      "kind": "scatter",
+      "note": "shows that trees keep off buildings",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy01.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreemid01.m2"
+      }],
+      "density": 10.0,
+      "seed": 12
+    }
+  }
+}

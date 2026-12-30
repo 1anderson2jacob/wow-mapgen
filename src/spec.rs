@@ -4,7 +4,7 @@
 //! Positions are world coordinates in yards, as `.gps` shows them in game:
 //! x grows north, y grows west, z is up.
 
-use crate::scatter;
+use crate::{building::is_group, scatter};
 use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexMap;
 use schemars::JsonSchema;
@@ -61,6 +61,7 @@ pub enum Feature {
     Paint(Paint),
     Water(Water),
     Object(Object),
+    Building(Building),
     Scatter(Scatter),
 }
 
@@ -223,7 +224,7 @@ impl Liquid {
 }
 
 /// A model standing on the ground: a tree, rock, fence and so on. Only .m2
-/// models; whole buildings (.wmo) aren't supported yet.
+/// models; for a .wmo, use a building.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
@@ -244,10 +245,44 @@ pub struct Object {
     pub raise: f64,
 }
 
+/// A house, tower, castle, ruin or other whole building (.wmo). It stands as
+/// high above the ground as Blizzard usually has it, so give it level ground: a
+/// level at least as wide, added first. A warning says where the ground doesn't
+/// fit. Scatters keep off it. Routes lead around it, because its inside isn't
+/// worked out yet. Buildings can't be scaled.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Building {
+    /// Why it is here, for whoever reads the spec later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Building path in the client, ending in .wmo. find_assets lists them.
+    pub model: String,
+    /// [x, y] of the building's origin, which may not be in its middle.
+    pub at: [f64; 2],
+    /// Where its front points, in degrees counterclockwise: 0 north, 90 west.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub facing: f64,
+    /// Yards above its usual height. Negative sinks it in.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub raise: f64,
+    /// Name of a furniture set to add to what is always there. find_assets
+    /// lists them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub furniture: Option<String>,
+    /// Degrees it leans to its front, or to its back if negative. For ruins
+    /// and wrecks.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lean_front: f64,
+    /// Degrees it leans to its right, or to its left if negative.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lean_right: f64,
+}
+
 /// Fills an area with many models: a forest, bushes, loose rocks. Covers the
 /// whole map unless `area` or `points` narrow it down. Keeps off steep slopes,
-/// roads (levels, and paint strips of two or more points), water, solid objects and
-/// the solid things of earlier scatters, so add large rocks before trees.
+/// roads (levels, and paint strips of two or more points), water, buildings,
+/// solid objects and the solid things of earlier scatters, so add large rocks before trees.
 /// Each thing has its own id, such as scatter-7/8123.9044, which inspect shows
 /// and which change_feature and remove_features accept. Changing one, or
 /// anything around it, never moves the others.
@@ -291,7 +326,7 @@ pub struct Scatter {
     /// Steepest ground to stand on, in degrees.
     #[serde(default = "usual_slope", skip_serializing_if = "is_usual_slope")]
     pub max_slope: f64,
-    /// Yards to leave free beside roads and solid objects.
+    /// Yards to leave free beside roads, buildings and solid objects.
     #[serde(default = "two", skip_serializing_if = "is_two")]
     pub clearance: f64,
     /// Ids of levels, paint strips and waters it may cover anyway.
@@ -471,13 +506,14 @@ impl MapSpec {
         self == other && self.features.keys().eq(other.features.keys())
     }
 
-    /// Every texture and model the map uses.
+    /// Every texture, model and building the map uses.
     pub fn assets(&self) -> Vec<&str> {
         let mut out = vec![self.base_texture.as_str()];
         for feature in self.features.values() {
             match feature {
                 Feature::Paint(p) => out.push(&p.texture),
                 Feature::Object(o) => out.push(&o.model),
+                Feature::Building(b) => out.push(&b.model),
                 Feature::Scatter(s) => {
                     out.extend(s.models.iter().map(|m| m.model.as_str()));
                     out.extend(s.changes.values().filter_map(|c| c.model.as_deref()));
@@ -634,6 +670,10 @@ pub fn number(id: &str) -> u32 {
 
 fn check_model(path: &str) -> Result<()> {
     ensure!(
+        !path.ends_with(".wmo"),
+        "{path:?} is a building: add it as a feature of kind building"
+    );
+    ensure!(
         path.starts_with("world/") && path.ends_with(".m2"),
         "{path:?} is not a world model: expected world/....m2"
     );
@@ -658,6 +698,7 @@ impl Feature {
             Feature::Paint(_) => "paint",
             Feature::Water(_) => "water",
             Feature::Object(_) => "object",
+            Feature::Building(_) => "building",
             Feature::Scatter(_) => "scatter",
         }
     }
@@ -675,6 +716,7 @@ impl Feature {
         match self {
             Feature::Paint(p) => p.texture = asset_path(&p.texture),
             Feature::Object(o) => o.model = asset_path(&o.model),
+            Feature::Building(b) => b.model = asset_path(&b.model),
             Feature::Scatter(s) => {
                 let changed = s.changes.values_mut().filter_map(|c| c.model.as_mut());
                 for model in s.models.iter_mut().map(|m| &mut m.model).chain(changed) {
@@ -738,6 +780,24 @@ impl Feature {
                 numbers.extend([o.facing, o.raise]);
                 check_model(&o.model)?;
                 check_scale(o.scale)?;
+            }
+            Feature::Building(b) => {
+                numbers.extend(b.at);
+                numbers.extend([b.facing, b.raise]);
+                ensure!(
+                    b.model.starts_with("world/") && b.model.ends_with(".wmo"),
+                    "{:?} is not a building: expected world/....wmo",
+                    b.model
+                );
+                ensure!(
+                    !is_group(&b.model),
+                    "{:?} is only a part of a building: leave out the number at the end",
+                    b.model
+                );
+                ensure!(
+                    b.lean_front.abs() <= 90.0 && b.lean_right.abs() <= 180.0,
+                    "lean_front can be at most 90 degrees, and lean_right 180"
+                );
             }
             Feature::Scatter(s) => {
                 numbers.extend(outline(&s.area, &s.points, s.width, s.edge)?);
@@ -974,6 +1034,10 @@ mod tests {
             json!({"kind": "hill", "at": [99999, 0], "height": 5, "radius": 9}),
             json!({"kind": "paint", "texture": "tileset/a.blp", "width": 5}),
             json!({"kind": "object", "model": "world/../a.exe", "at": [0, 0]}),
+            json!({"kind": "object", "model": "world/a.wmo", "at": [0, 0]}),
+            json!({"kind": "building", "model": "world/a.m2", "at": [0, 0]}),
+            json!({"kind": "building", "model": "world/a_001.wmo", "at": [0, 0]}),
+            json!({"kind": "building", "model": "world/a.wmo", "at": [0, 0], "lean_front": 99}),
             json!({"kind": "water"}),
             json!({"kind": "water", "height": 5, "width": 9}),
             json!({"kind": "water", "height": 5, "area": [[0, 0], [9, 9]]}),

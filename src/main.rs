@@ -1,4 +1,5 @@
 mod adt;
+mod building;
 mod client;
 mod dbc;
 mod grass;
@@ -22,7 +23,8 @@ const USAGE: &str = "usage:
   wow-mapgen mcp <client folder> <project folder>
   wow-mapgen build <client folder> <project folder> <map>
   wow-mapgen extract <client folder> <output folder> <file in client>...
-  wow-mapgen survey <client folder> <file for the grass table>";
+  wow-mapgen survey <client folder> <file for the grass table>
+  wow-mapgen survey-buildings <client folder> <file for the table of buildings>";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,6 +44,12 @@ fn main() -> Result<()> {
             let (text, per_tile, per_chunk) = grass::survey(Path::new(client))?;
             std::fs::write(table, text)?;
             println!("Most models in one tile: {per_tile}, in one chunk: {per_chunk}");
+            Ok(())
+        }
+        ["survey-buildings", client, table] => {
+            let (text, report) = building::survey(Path::new(client))?;
+            std::fs::write(table, text)?;
+            print!("{report}");
             Ok(())
         }
         _ => bail!(USAGE),

@@ -13,7 +13,7 @@ use wow_adt::{
     AdtVersion,
     builder::AdtBuilder,
     chunks::{
-        DoodadPlacement,
+        DoodadPlacement, WmoPlacement,
         mcnk::{
             McnkChunk,
             header::{McnkFlags, McnkHeader},
@@ -107,17 +107,13 @@ pub fn build(
     }
 
     // A tile lists every object that reaches into it, also from outside.
-    let here: Vec<(&Placed, [[f64; 2]; 2])> = objects
+    let [north, west] = corner(tile);
+    let (buildings, here): (Vec<&Placed>, Vec<&Placed>) = objects
         .iter()
-        .map(|o| (o, reach(o, tile)))
-        .filter(|(_, [lo, hi])| hi.iter().all(|v| *v >= 0.0) && lo.iter().all(|v| *v < 16.0))
-        .collect();
-    let mut models: Vec<&str> = vec![];
-    for (o, _) in &here {
-        if !models.contains(&o.path) {
-            models.push(o.path);
-        }
-    }
+        .filter(|o| o.touches([north - TILE, west - TILE], [north, west]))
+        .partition(|o| o.building.is_some());
+    let models = paths(&here);
+    let building_files = paths(&buildings);
 
     let mut adt = AdtBuilder::new()
         .with_version(AdtVersion::WotLK)
@@ -125,16 +121,17 @@ pub fn build(
     for model in &models {
         adt = adt.add_model(*model);
     }
+    for file in &building_files {
+        adt = adt.add_wmo(*file);
+    }
     for (i, (area, layers)) in areas.iter().zip(&layers).enumerate() {
-        let (row, col) = ((i / 16) as f64, (i % 16) as f64);
-        let touches = |[lo, hi]: &[[f64; 2]; 2]| {
-            lo[0].floor() <= row && row <= hi[0] && lo[1].floor() <= col && col <= hi[1]
+        let [north, west] = chunk_corner(tile, i);
+        let listed = |all: &[&Placed]| -> Vec<u32> {
+            let touches = |o: &Placed| o.touches([north - CHUNK, west - CHUNK], [north, west]);
+            let all = (0u32..).zip(all);
+            all.filter(|(_, o)| touches(o)).map(|(n, _)| n).collect()
         };
-        let refs = (0u32..)
-            .zip(&here)
-            .filter(|(_, (_, reach))| touches(reach))
-            .map(|(n, _)| n)
-            .collect();
+        let refs = [listed(&here), listed(&buildings)];
         let ids = [spec.base_texture.as_str()]
             .iter()
             .chain(&layers.textures)
@@ -145,8 +142,8 @@ pub fn build(
             .collect();
         adt = adt.add_mcnk_chunk(chunk(area, tile, i, spec.area_id, ids, layers, refs));
     }
-    for (o, _) in &here {
-        let middle = 32.0 * TILE;
+    let middle = 32.0 * TILE;
+    for o in &here {
         adt = adt.add_doodad_placement(DoodadPlacement {
             name_id: models
                 .iter()
@@ -163,6 +160,29 @@ pub fn build(
             rotation: [0.0, (o.facing + 180.0).rem_euclid(360.0) as f32, 0.0],
             scale: (o.scale * 1024.0).round() as u16,
             flags: 0,
+        });
+    }
+    for o in &buildings {
+        let [lo, hi] = o.extent();
+        let file = building_files.iter().position(|f| *f == o.path);
+        // East, up and south, as for models.
+        let place = |x: f64, y: f64, z: f64| [middle - y, z, middle - x].map(|v| v as f32);
+        adt = adt.add_wmo_placement(WmoPlacement {
+            name_id: file.expect("listed above") as u32,
+            unique_id: o.unique,
+            position: place(o.at[0], o.at[1], o.at[2]),
+            rotation: [
+                o.lean[0] as f32,
+                (o.facing + 180.0).rem_euclid(360.0) as f32,
+                o.lean[1] as f32,
+            ],
+            extents_min: place(hi[0], hi[1], lo[2]),
+            extents_max: place(lo[0], lo[1], hi[2]),
+            flags: 0,
+            doodad_set: o.building.unwrap_or(0),
+            name_set: 0,
+            // Blizzard's files always have 0: buildings can't be scaled.
+            scale: 0,
         });
     }
     let water: Vec<Option<ChunkWater>> = (0..256).map(|i| ground.water.chunk(tile, i)).collect();
@@ -186,15 +206,15 @@ fn chunk_corner(tile: Tile, index: usize) -> [f64; 2] {
     vertex(tile, index / 16 * 16, index % 16 * 16)
 }
 
-/// Lowest and highest `[south, east]` an object covers, in chunks from the
-/// tile's north-west corner.
-fn reach(object: &Placed, tile: Tile) -> [[f64; 2]; 2] {
-    let [north, west] = corner(tile);
-    let [lo, hi] = object.footprint();
-    [
-        [(north - hi[0]) / CHUNK, (west - hi[1]) / CHUNK],
-        [(north - lo[0]) / CHUNK, (west - lo[1]) / CHUNK],
-    ]
+/// The files of some objects, each once.
+fn paths<'a>(objects: &[&Placed<'a>]) -> Vec<&'a str> {
+    let mut out = vec![];
+    for o in objects {
+        if !out.contains(&o.path) {
+            out.push(o.path);
+        }
+    }
+    out
 }
 
 /// Writes a chunk's water the way Blizzard's files have it: the smallest
@@ -361,7 +381,8 @@ fn paint<'a>(area: &Terrain<'a>, [north, west]: [f64; 2]) -> Layers<'a> {
     }
 }
 
-/// `textures` are the texture and ground effect of each layer, base first.
+/// `textures` are the texture and ground effect of each layer, base first, and
+/// `refs` the models and the buildings that reach into the chunk.
 fn chunk(
     area: &Terrain,
     tile: Tile,
@@ -369,7 +390,7 @@ fn chunk(
     area_id: u32,
     textures: Vec<(u32, u32)>,
     painted: &Layers,
-    refs: Vec<u32>,
+    refs: [Vec<u32>; 2],
 ) -> McnkChunk {
     let (row, col) = (index / 16, index % 16);
     let [north, west] = chunk_corner(tile, index);
@@ -415,7 +436,7 @@ fn chunk(
             index_x: col as u32,
             index_y: row as u32,
             n_layers: layers.len() as u32,
-            n_doodad_refs: refs.len() as u32,
+            n_doodad_refs: refs[0].len() as u32,
             multipurpose_field: McnkHeader::multipurpose_from_offsets(0, 0),
             ofs_layer: 0,
             ofs_refs: 0,
@@ -424,7 +445,7 @@ fn chunk(
             ofs_shadow: 0,
             size_shadow: 0,
             area_id,
-            n_map_obj_refs: 0,
+            n_map_obj_refs: refs[1].len() as u32,
             holes_low_res: 0,
             unknown_but_used: 0,
             pred_tex: painted.grass,
@@ -445,7 +466,9 @@ fn chunk(
         }),
         layers: Some(MclyChunk { layers }),
         // Blizzard writes MCRF and MCSE in every chunk, even when empty.
-        refs: Some(McrfChunk { references: refs }),
+        refs: Some(McrfChunk {
+            references: refs.concat(),
+        }),
         sound_emitters: Some(McseChunk::default()),
         alpha: Some(McalChunk::new(painted.alpha.clone())),
         materials: None,

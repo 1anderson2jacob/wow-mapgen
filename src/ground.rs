@@ -36,6 +36,11 @@ pub const HEAD: f64 = 2.0;
 /// wall leaves no gap between cells.
 const CLEARANCE: f64 = 0.75;
 
+/// How far the ground may be off before a building doesn't fit on it, in yards.
+const MISFIT: f64 = 0.5;
+/// How deep below the ground a floor must be to count as a cellar or cave.
+const CELLAR: f64 = 2.5;
+
 /// Square yards below which an area isn't worth reporting.
 pub const SMALL: f64 = 100.0;
 
@@ -67,6 +72,8 @@ enum Cell {
     Swim,
     Steep,
     Solid,
+    /// Indoors, which isn't worked out yet.
+    Inside,
     Lava,
 }
 
@@ -89,6 +96,30 @@ pub struct Ground {
     pub regions: Vec<Region>,
     /// Index of the object that blocks a cell.
     blockers: HashMap<usize, usize>,
+    /// Index of the building over a cell, or within a yard of it.
+    buildings_at: HashMap<usize, usize>,
+    sites: Vec<Site>,
+}
+
+/// Where a building meets the ground.
+struct Site {
+    /// Its index among the objects.
+    object: usize,
+    /// Cells where it is in a player's way.
+    solid: Vec<usize>,
+    /// Cells with a floor near the ground and something overhead.
+    inside: Vec<usize>,
+    /// Cells with any of it above the ground.
+    outline: Vec<usize>,
+    warnings: Vec<String>,
+}
+
+/// A level part of a building above or below the middle of a cell.
+struct Surface {
+    cell: usize,
+    z: f64,
+    /// Whether players can stand on it.
+    floor: bool,
 }
 
 pub struct Route {
@@ -124,6 +155,194 @@ impl Ground {
             regions_at: vec![],
             regions: vec![],
             blockers: HashMap::new(),
+            buildings_at: HashMap::new(),
+            sites: vec![],
+        }
+    }
+
+    /// Works out where the buildings among the objects meet the ground, so that
+    /// `building_near` knows them. `usual` has the height above the ground at
+    /// which each was meant to stand. Returns warnings where one doesn't fit.
+    pub fn settle(&mut self, objects: &[Placed], usual: &[f64]) -> Vec<String> {
+        let this = &*self;
+        let buildings: Vec<_> = objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.building.is_some())
+            .collect();
+        let workers = thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let part = buildings.len().div_ceil(workers).max(1);
+        self.sites = thread::scope(|scope| {
+            let site = |(i, o): &(usize, &Placed)| this.site(*i, o, o.at[2] - usual[*i]);
+            let work: Vec<_> = buildings
+                .chunks(part)
+                .map(|some| scope.spawn(move || some.iter().map(site).collect::<Vec<_>>()))
+                .collect();
+            work.into_iter()
+                .flat_map(|w| w.join().expect("placing a building panicked"))
+                .collect()
+        });
+        for site in &self.sites {
+            let cells = site.outline.iter().map(|cell| (*cell, site.object));
+            self.buildings_at.extend(cells);
+        }
+        let warnings = self.sites.iter().flat_map(|s| s.warnings.clone());
+        warnings.collect()
+    }
+
+    /// The building with a part above the ground within some yards of a point.
+    pub fn building_near(&self, x: f64, y: f64, yards: f64) -> Option<usize> {
+        if self.buildings_at.is_empty() {
+            return None;
+        }
+        // The outline is already this much too wide.
+        let reach = (yards - CLEARANCE).max(0.0);
+        let steps = (reach / CELL).ceil() as i32;
+        (-steps..=steps).find_map(|i| {
+            (-steps..=steps).find_map(|j| {
+                let (dx, dy) = (f64::from(i) * CELL, f64::from(j) * CELL);
+                let near = dx.hypot(dy) <= reach;
+                let cell = near.then(|| self.cell_at(x + dx, y + dy)).flatten()?;
+                self.buildings_at.get(&cell).copied()
+            })
+        })
+    }
+
+    /// `plane` is the height of the ground that the building was made for.
+    fn site(&self, index: usize, object: &Placed, plane: f64) -> Site {
+        let (mut solid, mut outline) = (vec![], vec![]);
+        let mut surfaces: Vec<Surface> = vec![];
+        // How far down its walls go at each cell. Floors don't count, because the
+        // walls around them hide what is below.
+        let mut lowest: HashMap<usize, f64> = HashMap::new();
+        for triangle in object.solid() {
+            let [a, b, c] = triangle;
+            let (u, v) = (
+                [0, 1, 2].map(|i| b[i] - a[i]),
+                [0, 1, 2].map(|i| c[i] - a[i]),
+            );
+            let normal = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let steepness = normal[0]
+                .hypot(normal[1])
+                .atan2(normal[2].abs())
+                .to_degrees();
+            let bottom = a[2].min(b[2]).min(c[2]);
+            self.block(triangle, &mut solid);
+            self.each_cell_near(&triangle, |cell, at, distance| {
+                let ground = self.height(at[0], at[1]).expect("cells lie on tiles");
+                let above = clip(&triangle, ground, 1.0);
+                if distance_to_shape(&above, at) <= CLEARANCE {
+                    outline.push(cell);
+                }
+                let mut low = bottom;
+                if distance == 0.0 && normal[2].abs() > 1e-9 {
+                    let across = normal[0] * (at[0] - a[0]) + normal[1] * (at[1] - a[1]);
+                    low = a[2] - across / normal[2];
+                    let floor = steepness < WALKABLE && normal[2] > 0.0;
+                    surfaces.push(Surface {
+                        cell,
+                        z: low,
+                        floor,
+                    });
+                }
+                if steepness >= WALKABLE {
+                    let lowest = lowest.entry(cell).or_insert(low);
+                    *lowest = lowest.min(low);
+                }
+            });
+        }
+        for cells in [&mut solid, &mut outline] {
+            cells.sort_unstable();
+            cells.dedup();
+        }
+        surfaces.sort_unstable_by(|a, b| a.cell.cmp(&b.cell).then(a.z.total_cmp(&b.z)));
+
+        let mut inside = vec![];
+        // Where the ground comes through a floor that should be above it.
+        let mut through: Vec<(f64, usize)> = vec![];
+        let (mut deepest, mut deep) = (0.0f64, 0);
+        for all in surfaces.chunk_by(|a, b| a.cell == b.cell) {
+            let cell = all[0].cell;
+            let ground = self.height_of(cell);
+            let top = all[all.len() - 1].z;
+            let near = |s: &&Surface| s.floor && (-KNEE..=HEAD).contains(&(s.z - ground));
+            if top > ground + HEAD && all.iter().any(|s| near(&s)) {
+                inside.push(cell);
+            }
+            for (i, s) in all.iter().enumerate().filter(|(_, s)| s.floor) {
+                let room = all[i + 1..].iter().find(|o| o.z > s.z + 0.1);
+                // A floor has room to stand under a ceiling. Without that check,
+                // the foundation would count.
+                if room.is_none_or(|o| o.z < s.z + HEAD) {
+                    continue;
+                }
+                if s.z > plane - MISFIT && ground > s.z + MISFIT {
+                    through.push((ground - s.z, cell));
+                } else if s.z < plane - CELLAR && s.z < ground - HEAD {
+                    deepest = deepest.max(ground - s.z);
+                    deep += 1;
+                }
+            }
+        }
+        // Walls that would reach the ground if it were as it should be.
+        let feet: Vec<(usize, f64)> = lowest
+            .into_iter()
+            .filter(|(_, low)| *low <= plane + 0.3)
+            .collect();
+        let hanging: Vec<(f64, usize)> = feet
+            .iter()
+            .map(|(cell, low)| (low - self.height_of(*cell), *cell))
+            .filter(|(gap, _)| *gap > MISFIT)
+            .collect();
+
+        let id = &object.id;
+        let mut warnings = vec![];
+        let worst = |all: &[(f64, usize)]| {
+            let worst = all.iter().max_by(|a, b| a.0.total_cmp(&b.0));
+            // A few cells are a matter of rounding.
+            let (by, cell) = worst.filter(|_| all.len() > 4)?;
+            let [x, y] = self.position(*cell);
+            Some(format!("{by:.1} yd at {x:.0}, {y:.0}"))
+        };
+        let misfits = [
+            worst(&hanging).map(|w| format!("hangs above the ground by up to {w}")),
+            worst(&through).map(|w| format!("has ground coming through its floor by up to {w}")),
+        ];
+        let misfits: Vec<String> = misfits.into_iter().flatten().collect();
+        if !misfits.is_empty() && !feet.is_empty() {
+            let spots = feet.iter().map(|(cell, _)| self.position(*cell));
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for p in spots.clone() {
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
+            let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+            let reach = spots.fold(0.0, |r: f64, p| r.max(flat_distance(p, middle)));
+            warnings.push(format!(
+                "{id} {}; a level with points [[{:.1}, {:.1}, {:.1}]] and width {:.0} would fit it",
+                misfits.join(" and "),
+                middle[0],
+                middle[1],
+                self.height(object.at[0], object.at[1]).unwrap_or(plane),
+                (2.0 * reach + 2.0).ceil()
+            ));
+        }
+        if f64::from(deep) * CELL * CELL > 10.0 {
+            warnings.push(format!(
+                "{id} has rooms up to {deepest:.0} yd below the ground, which players can't get \
+                 into: holes in the ground aren't supported yet"
+            ));
+        }
+        Site {
+            object: index,
+            solid,
+            inside,
+            outline,
+            warnings,
         }
     }
 
@@ -162,21 +381,38 @@ impl Ground {
                 self.blockers.insert(cell, object);
             }
         }
+        for site in std::mem::take(&mut self.sites) {
+            let solid = site.solid.iter().map(|cell| (*cell, Cell::Solid));
+            let inside = site.inside.iter().map(|cell| (*cell, Cell::Inside));
+            for (cell, kind) in inside.chain(solid) {
+                self.cells[cell] = kind;
+                self.blockers.insert(cell, site.object);
+            }
+        }
         self.find_regions();
     }
 
-    /// The cells where an object is in a player's way.
+    /// The cells where an object is in a player's way. Buildings have a site.
     fn blocked_by(&self, object: &Placed) -> Vec<usize> {
         let mut cells = vec![];
-        for triangle in &object.model.solid {
-            self.block(triangle.map(|p| object.to_world(p)), &mut cells);
+        if object.building.is_some() {
+            return cells;
+        }
+        for triangle in object.solid() {
+            self.block(triangle, &mut cells);
         }
         cells.sort_unstable();
         cells.dedup();
         cells
     }
 
-    fn block(&self, triangle: [[f64; 3]; 3], cells: &mut Vec<usize>) {
+    /// Calls `visit` with every cell whose middle is within `CLEARANCE` of a
+    /// triangle seen from above, that middle, and how far away it is.
+    fn each_cell_near(
+        &self,
+        triangle: &[[f64; 3]; 3],
+        mut visit: impl FnMut(usize, [f64; 2], f64),
+    ) {
         let range = |axis: usize| {
             let values = triangle.map(|p| p[axis]);
             (
@@ -192,22 +428,27 @@ impl Ground {
                     continue;
                 };
                 let at = self.position(cell);
-                // Quick, and rules out most cells.
-                if distance_to_shape(&triangle, at) > CLEARANCE {
-                    continue;
-                }
-                let ground = self.height(at[0], at[1]).expect("cells lie on tiles");
-                // Where a player's feet are, standing or swimming here.
-                let depth = self.depth(at[0], at[1]).map_or(0.0, |d| d.0);
-                let feet = ground + (depth - SWIM).max(0.0);
-                // Only the part the body would hit.
-                let above_knee = clip(&triangle, feet + KNEE, 1.0);
-                let part = clip(&above_knee, feet + HEAD, -1.0);
-                if distance_to_shape(&part, at) <= CLEARANCE {
-                    cells.push(cell);
+                let distance = distance_to_shape(triangle, at);
+                if distance <= CLEARANCE {
+                    visit(cell, at, distance);
                 }
             }
         }
+    }
+
+    fn block(&self, triangle: [[f64; 3]; 3], cells: &mut Vec<usize>) {
+        self.each_cell_near(&triangle, |cell, at, _| {
+            let ground = self.height(at[0], at[1]).expect("cells lie on tiles");
+            // Where a player's feet are, standing or swimming here.
+            let depth = self.depth(at[0], at[1]).map_or(0.0, |d| d.0);
+            let feet = ground + (depth - SWIM).max(0.0);
+            // Only the part the body would hit.
+            let above_knee = clip(&triangle, feet + KNEE, 1.0);
+            let part = clip(&above_knee, feet + HEAD, -1.0);
+            if distance_to_shape(&part, at) <= CLEARANCE {
+                cells.push(cell);
+            }
+        });
     }
 
     fn find_regions(&mut self) {
@@ -304,6 +545,12 @@ impl Ground {
         let [x, y] = corner(self.tiles[cell / (SIDE * SIDE)]);
         let (row, col) = (cell % (SIDE * SIDE) / SIDE, cell % SIDE);
         [x - (row as f64 + 0.5) * CELL, y - (col as f64 + 0.5) * CELL]
+    }
+
+    /// Height of the ground in the middle of a cell.
+    fn height_of(&self, cell: usize) -> f64 {
+        let [x, y] = self.position(cell);
+        self.height(x, y).expect("cells lie on tiles")
     }
 
     fn cell_at(&self, x: f64, y: f64) -> Option<usize> {
@@ -471,6 +718,12 @@ impl Ground {
     /// The object that blocks a point, if one does.
     pub fn blocker(&self, x: f64, y: f64) -> Option<usize> {
         self.blockers.get(&self.cell_at(x, y)?).copied()
+    }
+
+    /// Whether a point is inside a building, where routes don't go yet.
+    pub fn is_indoors(&self, x: f64, y: f64) -> bool {
+        self.cell_at(x, y)
+            .is_some_and(|c| self.cells[c] == Cell::Inside)
     }
 
     /// Quickest way between two points, without jumping or dropping down, and
@@ -889,7 +1142,9 @@ mod tests {
                     model: &model,
                     at: [-266.4, 266.4, 0.0],
                     facing,
+                    lean: [0.0; 2],
                     scale: 1.0,
+                    building: None,
                 }]);
                 let large = g.regions.iter().filter(|r| r.square_yards > 100.0);
                 assert_eq!(large.count(), regions, "facing {facing}");
@@ -928,11 +1183,122 @@ mod tests {
                 model: &trunk,
                 at: [-266.0, 266.0, 0.0],
                 facing: 0.0,
+                lean: [0.0; 2],
                 scale,
+                building: None,
             }]);
             assert_eq!(g.regions.len(), 1);
             assert_eq!(g.region(-266.0, 266.0), Some(0));
             assert_eq!(g.blocker(-266.0, 266.0), Some(0));
+        }
+    }
+
+    /// A house 12 yards square, with a floor at 0.3, a ceiling at 5, walls that
+    /// go 2 yards into the ground, and a door 4 yards wide in its front.
+    fn house(cellar: bool) -> Model {
+        let quad = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| [[a, b, c], [a, c, d]];
+        let level = |z: f64| {
+            quad(
+                [-6.0, -6.0, z],
+                [6.0, -6.0, z],
+                [6.0, 6.0, z],
+                [-6.0, 6.0, z],
+            )
+        };
+        let wall = |a: [f64; 2], b: [f64; 2]| {
+            let at = |p: [f64; 2], z: f64| [p[0], p[1], z];
+            quad(at(a, -2.0), at(b, -2.0), at(b, 5.0), at(a, 5.0))
+        };
+        let mut solid = vec![
+            level(0.3),
+            level(5.0),
+            wall([-6.0, -6.0], [-6.0, 6.0]),
+            wall([-6.0, -6.0], [6.0, -6.0]),
+            wall([-6.0, 6.0], [6.0, 6.0]),
+            wall([6.0, -6.0], [6.0, -2.0]),
+            wall([6.0, 2.0], [6.0, 6.0]),
+        ];
+        if cellar {
+            solid.push(level(-6.0));
+        }
+        Model::new([[-6.0, -6.0, -6.0], [6.0, 6.0, 5.0]], solid.concat())
+    }
+
+    fn build<'a>(model: &'a Model, ground: &Ground, usual: f64) -> Placed<'a> {
+        let [x, y] = [-266.0, 266.0];
+        Placed {
+            id: "building-9".into(),
+            unique: 9,
+            path: "",
+            model,
+            at: [x, y, ground.height(x, y).unwrap() + usual],
+            facing: 30.0,
+            lean: [0.0; 2],
+            scale: 1.0,
+            building: Some(0),
+        }
+    }
+
+    #[test]
+    fn routes_and_scatters_go_around_a_house_with_an_open_door() {
+        let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+        let model = house(false);
+        let all = [build(&model, &g, 0.0)];
+        assert!(g.settle(&all, &[0.0]).is_empty());
+        g.finish(&all);
+        assert_eq!(g.regions.len(), 1);
+        assert!(g.is_indoors(-266.0, 266.0) && g.region(-266.0, 266.0) == Some(0));
+        assert_eq!(g.blocker(-266.0, 266.0), Some(0));
+        let route = g.route([-240.0, 266.0], [-292.0, 266.0], true).unwrap();
+        assert!(route.blocked.is_empty() && route.yards > 54.0);
+        assert_eq!(g.building_near(-266.0, 266.0, 0.0), Some(0));
+        // A corner is 8.5 yards out, at 45 degrees from its front.
+        let (sin, cos) = 75f64.to_radians().sin_cos();
+        let (x, y) = (-266.0 + 12.0 * cos, 266.0 + 12.0 * sin);
+        assert_eq!(g.building_near(x, y, 1.0), None);
+        assert_eq!(g.building_near(x, y, 5.0), Some(0));
+    }
+
+    #[test]
+    fn a_house_says_where_the_ground_does_not_fit() {
+        let ramp = json!({"kind": "level", "points": [[-500, 266, 0], [-100, 266, 100]],
+            "width": 400, "edge": 5});
+        let mut g = Ground::new(&spec(json!([[31, 32]]), json!([ramp])));
+        let model = house(false);
+        // The ground rises 2 yards from the middle to a corner. That is as deep
+        // as the walls go, but more than the floor is high.
+        let said = g.settle(&[build(&model, &g, 0.0)], &[0.0]);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(!said[0].contains("hangs") && said[0].contains("through its floor"));
+        // If it stands on its walls instead, one side hangs in the air.
+        let said = g.settle(&[build(&model, &g, 2.0)], &[2.0]);
+        assert!(
+            said[0].contains("hangs above the ground by up to"),
+            "{said:?}"
+        );
+
+        // The level that it asks for fits it.
+        let numbers: Vec<f64> = said[0]
+            .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        let [x, y, z, width] = numbers[numbers.len() - 4..] else {
+            unreachable!()
+        };
+        let pad = json!({"kind": "level", "points": [[x, y, z]], "width": width, "edge": 5});
+        let mut g = Ground::new(&spec(json!([[31, 32]]), json!([ramp, pad])));
+        let said = g.settle(&[build(&model, &g, 2.0)], &[2.0]);
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn a_cellar_is_reported_but_a_foundation_is_not() {
+        for cellar in [false, true] {
+            let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+            let model = house(cellar);
+            let said = g.settle(&[build(&model, &g, 0.0)], &[0.0]);
+            assert_eq!(said.len(), usize::from(cellar), "{said:?}");
+            assert!(said.iter().all(|s| s.contains("rooms up to 6 yd below")));
         }
     }
 }

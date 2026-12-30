@@ -24,7 +24,7 @@ use std::{fmt::Write, path::Path, sync::Mutex};
 
 const INSTRUCTIONS: &str = "\
 Builds World of Warcraft 3.3.5a maps. A map is a spec: a list of features (hill, ridge, noise, \
-level, paint, water, object, scatter) on one or more tiles. Change the spec with these tools, check \
+level, paint, water, object, building, scatter) on one or more tiles. Change the spec with these tools, check \
 the result with inspect, find_route and view_map, then turn it into game files with build_map. No \
 screenshots are needed: the answers are computed from the same ground the files get.
 
@@ -43,6 +43,10 @@ slopes of up to 50 degrees.
 A scatter is a forest or other group of models from one feature. Each thing in it has its own id, \
 such as scatter-7/8123.9044, that inspect shows and change_feature and remove_features accept. \
 Grass grows by itself on textures that have it; find_assets shows which do.
+
+A building stands as high as Blizzard usually has it, on ground that has to be level: add a level \
+at least as wide first. A warning says where the ground doesn't fit. Routes lead around buildings, \
+because their insides aren't worked out yet.
 
 Every change is kept as a revision, and calls in a row with the same label become one. So use one \
 label for everything that belongs together, and a new one for the next thing. list_revisions, \
@@ -227,8 +231,10 @@ struct ViewMap {
 enum AssetKind {
     /// Ground textures, for base_texture and paint.
     Texture,
-    /// Models, for objects.
+    /// Models, for objects and scatters.
     Model,
+    /// Whole buildings, with their furniture sets.
+    Building,
     /// Stock maps whose light can be copied, for light_from_map.
     Light,
 }
@@ -572,7 +578,8 @@ impl Server {
 
     #[tool(
         description = "Search the game client for ground textures, models (with size and whether \
-                       they are solid) or maps to copy light from.",
+                       they are solid), buildings (with size and furniture sets) or maps to \
+                       copy light from.",
         annotations(read_only_hint = true)
     )]
     fn find_assets(&self, Parameters(p): Parameters<FindAssets>) -> Reply {
@@ -580,6 +587,7 @@ impl Server {
             let kind = match p.kind {
                 AssetKind::Texture => "texture",
                 AssetKind::Model => "model",
+                AssetKind::Building => "building",
                 AssetKind::Light => "light",
             };
             let limit = p.limit.unwrap_or(40).clamp(1, 200);
@@ -638,6 +646,10 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
         );
     }
     out += &match world.ground.blocker(x, y) {
+        Some(i) if world.ground.is_indoors(x, y) => format!(
+            "\n  inside {}, where routes don't go yet",
+            world.objects[i].id
+        ),
         Some(i) => format!("\n  not walkable: {} is in the way", world.objects[i].id),
         None => match world.ground.region(x, y) {
             Some(r) if r > 0 => match water {
@@ -856,6 +868,7 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
                     });
                     char::from(b'a' + (at % 26) as u8)
                 }
+                Show::Objects if ground.building_near(x, y, 0.0).is_some() => 'B',
                 Show::Objects => '.',
             };
         }
@@ -915,6 +928,7 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
             }
         }
         Show::Objects => {
+            writeln!(out, "B building, including what hangs over")?;
             for (i, s) in world.scatters.iter().enumerate() {
                 writeln!(out, "{} {}: {} in view", letter(i), s.id, scattered[i])?;
             }

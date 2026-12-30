@@ -1,6 +1,10 @@
 //! Read-only access to a stock 3.3.5a client's MPQ archives.
 
-use crate::{model::Model, spec::asset_path};
+use crate::{
+    building::{Building, is_group},
+    model::Model,
+    spec::asset_path,
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{collections::HashSet, path::Path};
 use wow_mpq::PatchChain;
@@ -75,6 +79,20 @@ impl Client {
         Model::parse(&self.read(name)?).with_context(|| format!("reading {name}"))
     }
 
+    pub fn building(&mut self, name: &str) -> Result<Building> {
+        let root = self.read(name)?;
+        let stem = name.strip_suffix(".wmo").unwrap_or(name);
+        Building::read(&root, |i| self.read(&format!("{stem}_{i:03}.wmo")))
+            .with_context(|| format!("reading {name}"))
+    }
+
+    /// Every whole building, in the spec's form.
+    pub fn buildings(&mut self) -> Result<Vec<String>> {
+        let mut names = self.assets()?;
+        names.retain(|n| n.ends_with(".wmo"));
+        Ok(names)
+    }
+
     /// The files of every stock map tile.
     pub fn tiles(&mut self) -> Result<Vec<String>> {
         let files = self.chain.list().context("listing the client's files")?;
@@ -88,8 +106,8 @@ impl Client {
         Ok(names)
     }
 
-    /// Every usable ground texture and every world model in the client, in the
-    /// spec's form.
+    /// Every usable ground texture, world model and building in the client, in
+    /// the spec's form.
     pub fn assets(&mut self) -> Result<Vec<String>> {
         let files = self.chain.list().context("listing the client's files")?;
         let all: HashSet<String> = files.iter().map(|f| asset_path(&f.name)).collect();
@@ -98,7 +116,8 @@ impl Client {
             .filter(|n| {
                 let texture = n.starts_with("tileset/") && n.ends_with(".blp");
                 texture && !n.ends_with("_s.blp") && all.contains(&shine(n))
-                    || n.starts_with("world/") && n.ends_with(".m2")
+                    || n.starts_with("world/")
+                        && (n.ends_with(".m2") || n.ends_with(".wmo") && !is_group(n))
             })
             .cloned()
             .collect();
