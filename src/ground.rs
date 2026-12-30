@@ -5,9 +5,10 @@ mod floors;
 mod walk;
 
 pub use floors::State;
-pub use walk::{Barrier, Floor, Region};
+pub use walk::{Barrier, Floor, REACH, Region};
 
 use crate::{
+    feet::Foot,
     model::Placed,
     spec::{Liquid, MapSpec, TILE, Tile},
     terrain::Terrain,
@@ -44,6 +45,11 @@ const CLEARANCE: f64 = 0.75;
 
 /// How far the ground may be off before a building doesn't fit on it, in yards.
 const MISFIT: f64 = 0.5;
+/// Feet of walls this far above the ground that a building was made for need
+/// ground of their own, in yards.
+const RAISED: f64 = 1.0;
+/// How far roots reach beyond the foot of a trunk, in yards.
+const ROOTS: f64 = 10.0;
 /// How deep below the ground a floor must be to count as a cellar or cave.
 const CELLAR: f64 = 2.5;
 
@@ -149,8 +155,9 @@ impl Ground {
 
     /// Works out where the buildings among the objects meet the ground, so that
     /// `building_near` knows them. `usual` has the height above the ground at
-    /// which each was meant to stand. Returns warnings where one doesn't fit.
-    pub fn settle(&mut self, objects: &[Placed], usual: &[f64]) -> Vec<String> {
+    /// which each was meant to stand, or None if it stands on another building.
+    /// Returns warnings where one doesn't fit.
+    pub fn settle(&mut self, objects: &[Placed], usual: &[Option<f64>]) -> Vec<String> {
         let this = &*self;
         let buildings: Vec<_> = objects
             .iter()
@@ -160,7 +167,10 @@ impl Ground {
         let workers = thread::available_parallelism().map_or(1, |n| n.get().min(8));
         let part = buildings.len().div_ceil(workers).max(1);
         let sites: Vec<Site> = thread::scope(|scope| {
-            let site = |(i, o): &(usize, &Placed)| this.site(*i, o, o.at[2] - usual[*i]);
+            let site = |(i, o): &(usize, &Placed)| {
+                let plane = usual[*i].map(|height| o.at[2] - height);
+                this.site(*i, o, plane)
+            };
             let work: Vec<_> = buildings
                 .chunks(part)
                 .map(|some| scope.spawn(move || some.iter().map(site).collect::<Vec<_>>()))
@@ -204,8 +214,9 @@ impl Ground {
             .is_some_and(|cell| self.floored.contains(&square_of(cell)))
     }
 
-    /// `plane` is the height of the ground that the building was made for.
-    fn site(&self, index: usize, object: &Placed, plane: f64) -> Site {
+    /// `plane` is the height of the ground that the building was made for, or
+    /// None if it stands on another building, so that it needn't fit the ground.
+    fn site(&self, index: usize, object: &Placed, plane: Option<f64>) -> Site {
         let mut outline = vec![];
         let mut surfaces: Vec<Surface> = vec![];
         // How far down its walls go at each cell. Floors don't count, because the
@@ -254,6 +265,32 @@ impl Ground {
         outline.dedup();
         surfaces.sort_unstable_by(|a, b| a.cell.cmp(&b.cell).then(a.z.total_cmp(&b.z)));
 
+        // Parts that need higher ground than the rest, such as the other trunks of
+        // a tree: their middle, their radius and how far above the ground they are.
+        let turn = object.turn();
+        let raised = |foot: &Foot| {
+            let gaps: Option<Vec<f64>> = foot
+                .edges
+                .iter()
+                .map(|p| {
+                    let [x, y, z] = object.to_world(turn, *p);
+                    Some(z - self.height(x, y)?)
+                })
+                .collect();
+            let (mut gaps, middle) = (gaps?, object.to_world(turn, foot.middle()));
+            gaps.sort_by(f64::total_cmp);
+            (middle[2] > plane? + RAISED).then_some((middle, foot.radius(), gaps[gaps.len() / 2]))
+        };
+        let raised: Vec<([f64; 3], f64, f64)> =
+            object.model.feet.iter().filter_map(raised).collect();
+        // Ground that is there for one of them may bury its roots.
+        let is_hill = |cell: usize| {
+            let at = self.position(cell);
+            raised.iter().any(|(middle, radius, gap)| {
+                *gap <= MISFIT && flat_distance([middle[0], middle[1]], at) < radius + ROOTS
+            })
+        };
+
         let mut floored = HashSet::new();
         // Where the ground comes through a floor that should be above it.
         let mut through: Vec<(f64, usize)> = vec![];
@@ -265,6 +302,7 @@ impl Ground {
             if all.iter().any(low) {
                 floored.insert(square_of(cell));
             }
+            let Some(plane) = plane else { continue };
             for (i, s) in all.iter().enumerate().filter(|(_, s)| s.floor) {
                 let room = all[i + 1..].iter().find(|o| o.z > s.z + 0.1);
                 // A floor has room to stand under a ceiling. Without that check,
@@ -272,7 +310,7 @@ impl Ground {
                 if room.is_none_or(|o| o.z < s.z + HEAD) {
                     continue;
                 }
-                if s.z > plane - MISFIT && ground > s.z + MISFIT {
+                if s.z > plane - MISFIT && ground > s.z + MISFIT && !is_hill(cell) {
                     through.push((ground - s.z, cell));
                 } else if s.z < plane - CELLAR && s.z < ground - HEAD {
                     deepest = deepest.max(ground - s.z);
@@ -280,6 +318,14 @@ impl Ground {
                 }
             }
         }
+        let Some(plane) = plane else {
+            return Site {
+                object: index,
+                outline,
+                floored,
+                warnings: vec![],
+            };
+        };
         // Walls that would reach the ground if it were as it should be.
         let feet: Vec<(usize, f64)> = lowest
             .into_iter()
@@ -321,6 +367,42 @@ impl Ground {
                 middle[1],
                 self.height(object.at[0], object.at[1]).unwrap_or(plane),
                 (2.0 * reach + 2.0).ceil()
+            ));
+        }
+        for (i, ([x, y, z], radius, gap)) in raised.iter().enumerate() {
+            if *gap <= MISFIT {
+                continue;
+            }
+            let hangs = format!(
+                "{id} has a part that hangs {gap:.1} yd above the ground around {x:.0}, {y:.0}: its \
+                 walls are open at the bottom, as if they stood on a hill."
+            );
+            let away = |x2: f64, y2: f64| flat_distance([*x, *y], [x2, y2]);
+            let width = (2.0 * radius + 4.0).ceil();
+            // A hill under the origin would lift the whole building.
+            let [ox, oy, _] = object.at;
+            let mut room = away(ox, oy) - width / 2.0 - 1.0;
+            if room < 1.0 {
+                warnings.push(format!(
+                    "{hangs} That is where its origin is, so instead of a hill it needs a raise \
+                     that is {:.1} lower",
+                    gap + 1.0
+                ));
+                continue;
+            }
+            // Nor may it bury the feet beside it.
+            for (j, ([x2, y2, _], radius2, _)) in raised.iter().enumerate() {
+                if i != j {
+                    room = room.min(away(*x2, *y2) - radius2 - width / 2.0);
+                }
+            }
+            let edge = room.min(2.5 * gap).max(1.0);
+            warnings.push(format!(
+                "{hangs} A level after the others with points [[{x:.1}, {y:.1}, {:.1}]], width \
+                 {width:.0} and edge {:.0} would reach it. It must not reach the building's origin, \
+                 or everything rises with it",
+                z + 1.0,
+                edge.floor()
             ));
         }
         if f64::from(deep) * CELL * CELL > 10.0 {
@@ -666,7 +748,7 @@ pub fn clip(shape: &[[f64; 3]], z: f64, side: f64) -> Vec<[f64; 3]> {
 
 /// Distance from a point to a convex shape, seen from above. Infinite if the
 /// shape is empty.
-fn distance_to_shape(shape: &[[f64; 3]], p: [f64; 2]) -> f64 {
+pub fn distance_to_shape(shape: &[[f64; 3]], p: [f64; 2]) -> f64 {
     let (mut left, mut right) = (false, false);
     let mut best = f64::INFINITY;
     for (i, a) in shape.iter().enumerate() {
@@ -849,6 +931,7 @@ mod tests {
                     lean: [0.0; 2],
                     scale: 1.0,
                     building: None,
+                    room: None,
                 }]);
                 let large = g.regions.iter().filter(|r| r.square_yards > 100.0);
                 assert_eq!(large.count(), regions, "facing {facing}");
@@ -890,6 +973,7 @@ mod tests {
                 lean: [0.0; 2],
                 scale,
                 building: None,
+                room: None,
             }]);
             assert_eq!(g.regions.len(), 1);
             assert_eq!(g.region(-266.0, 266.0), Some(0));
@@ -940,12 +1024,13 @@ mod tests {
             lean: [0.0; 2],
             scale: 1.0,
             building: Some(0),
+            room: None,
         }
     }
 
     /// Settles some buildings and works out the floors.
     fn with(mut g: Ground, all: &[Placed]) -> Ground {
-        g.settle(all, &vec![0.0; all.len()]);
+        g.settle(all, &vec![Some(0.0); all.len()]);
         g.finish(all);
         g
     }
@@ -1015,7 +1100,7 @@ mod tests {
         assert!(g.is_floored(-266.0, 266.0) && !g.is_floored(x, y));
         // A floor out of its reach leaves it alone.
         let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
-        g.settle(&[build(&model, &g, 3.0)], &[3.0]);
+        g.settle(&[build(&model, &g, 3.0)], &[Some(3.0)]);
         assert!(!g.is_floored(-266.0, 266.0));
     }
 
@@ -1115,11 +1200,11 @@ mod tests {
         let model = house(false);
         // The ground rises 2 yards from the middle to a corner. That is as deep
         // as the walls go, but more than the floor is high.
-        let said = g.settle(&[build(&model, &g, 0.0)], &[0.0]);
+        let said = g.settle(&[build(&model, &g, 0.0)], &[Some(0.0)]);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(!said[0].contains("hangs") && said[0].contains("through its floor"));
         // If it stands on its walls instead, one side hangs in the air.
-        let said = g.settle(&[build(&model, &g, 2.0)], &[2.0]);
+        let said = g.settle(&[build(&model, &g, 2.0)], &[Some(2.0)]);
         assert!(
             said[0].contains("hangs above the ground by up to"),
             "{said:?}"
@@ -1135,8 +1220,18 @@ mod tests {
         };
         let pad = json!({"kind": "level", "points": [[x, y, z]], "width": width, "edge": 5});
         let mut g = Ground::new(&spec(json!([[31, 32]]), json!([ramp, pad])));
-        let said = g.settle(&[build(&model, &g, 2.0)], &[2.0]);
+        let said = g.settle(&[build(&model, &g, 2.0)], &[Some(2.0)]);
         assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn a_house_on_another_need_not_fit_the_ground() {
+        let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+        let model = house(true);
+        let high = [build(&model, &g, 9.0)];
+        assert!(!g.settle(&high, &[Some(0.0)]).is_empty());
+        assert!(g.settle(&high, &[None]).is_empty());
+        assert_eq!(g.building_near(-266.0, 266.0, 0.0), Some(0));
     }
 
     #[test]
@@ -1144,7 +1239,7 @@ mod tests {
         for cellar in [false, true] {
             let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
             let model = house(cellar);
-            let said = g.settle(&[build(&model, &g, 0.0)], &[0.0]);
+            let said = g.settle(&[build(&model, &g, 0.0)], &[Some(0.0)]);
             assert_eq!(said.len(), usize::from(cellar), "{said:?}");
             assert!(said.iter().all(|s| s.contains("rooms up to 6 yd below")));
         }

@@ -296,7 +296,12 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
           f"{sum(r[0] for r in regions) / 128 ** 2:.1%}, {len(regions)} separate region(s)")
     for n, a, z in regions[:3]:
         print(f"    {n} cells, {a:.0f}-{z:.0f} yd from the north edge")
-    return grid, {p[1]: p[2:] for p in doodads}, {p[1]: p[2:] for p in buildings}
+    # The library writes files in any order, so go by the list of names.
+    names = unpack(f"{c['MWID'][1] // 4}I", d, c["MWID"][0])
+    paths = [d[c["MWMO"][0] + names[p[0]]:].split(b"\0", 1)[0].decode().lower() for p in buildings
+             if p[0] < len(names)]
+    copies = [(path, p[15]) for path, p in zip(paths, buildings) if path.startswith(COPIES)]
+    return grid, {p[1]: p[2:] for p in doodads}, {p[1]: p[2:] for p in buildings}, copies
 
 
 def check_buildings(d, c, buildings, models, label):
@@ -315,6 +320,83 @@ def check_buildings(d, c, buildings, models, label):
             err(f"{label}: building {p[1]} has a box without a size")
         if p[17]:
             err(f"{label}: building {p[1]} is scaled, which the client can't do")
+
+
+# Copies of buildings that the generator writes, with furniture of the map in them.
+COPIES = "world\\wmo\\mapgen\\"
+# Yards that furniture may be outside the box around its building. Stock buildings
+# have some 346 yards away.
+FAR = 1000
+
+
+def check_copies(root, placed):
+    """`placed` are the paths of the copies on the map, each with its furniture sets."""
+    for path, sets in sorted(placed.items()):
+        folders = ["World", *path.split("\\")[1:]]
+        try:
+            d = read(root, *folders)
+            count = unpack("I", d, 24)[0]
+            stem = folders[-1][:-len(".wmo")]
+            groups = [read(root, *folders[:-1], f"{stem}_{i:03}.wmo") for i in range(count)]
+        except OSError as e:
+            err(f"{path}: a file is missing: {e.filename}")
+            continue
+        check_copy(path, d, groups, sets)
+    if placed:
+        print(f"Copies of buildings: {len(placed)}")
+
+
+def check_copy(path, d, groups, sets):
+    """Whether a building's furniture is all there, and listed by its rooms."""
+    c = chunks(d, path)
+    head = c["MOHD"][0]
+    (first, size), (names, names_size) = c["MODD"], c["MODN"]
+    pieces, entries = size // 40, c["MODS"][1] // 32
+    whole = unpack("6f", d, head + 36)
+    # Some stock buildings count more pieces than they have.
+    counted = unpack("II", d, head + 20)
+    if counted[0] < pieces or counted[1] != entries:
+        err(f"{path}: the header counts other furniture than there is")
+    starts = {0} | {i + 1 for i in range(names_size) if d[names + i] == 0}
+    if any(unpack("I", d, first + 40 * i)[0] & 0xFFFFFF not in starts for i in range(pieces)):
+        err(f"{path}: a piece of furniture has a name that starts in the wrong place")
+    rooms = set()
+    for number, g in enumerate(groups):
+        label = f"{path}, group {number}"
+        body = chunks(g, label)["MOGP"]
+        flags = unpack("I", g, body[0] + 8)[0]
+        parts, at = {}, body[0] + 68
+        while at < sum(body):
+            size = unpack("I", g, at + 4)[0]
+            parts[magic(g, at)] = at + 8, size
+            at += 8 + size
+        if at != sum(body) or sum(body) > len(g):
+            err(f"{label}: its parts don't fill it")
+            continue
+        start, size = parts.get("MODR", (0, 0))
+        listed = unpack(f"{size // 2}H", g, start)
+        if bool(flags & 0x800) != bool(listed):
+            err(f"{label}: its flags are wrong about furniture")
+        if any(i >= pieces for i in listed):
+            err(f"{label}: lists furniture that isn't there")
+        rooms.update(listed)
+    for number in sets:
+        if number >= entries:
+            err(f"{path}: is placed with a furniture set that isn't there")
+            continue
+        start, size = unpack("II", d, c["MODS"][0] + 32 * number + 20)
+        if start + size > pieces:
+            err(f"{path}: a furniture set runs past the end")
+            continue
+        for i in range(start, start + size):
+            x = unpack("3f", d, first + 40 * i + 4)
+            turn = unpack("4f", d, first + 40 * i + 16)
+            if abs(math.hypot(*turn) - 1) > 0.01:
+                err(f"{path}: piece {i} has a rotation that isn't one")
+            if i not in rooms:
+                err(f"{path}: piece {i} isn't listed by any room")
+            if any(not whole[k] - FAR <= x[k] <= whole[k + 3] + FAR for k in range(3)):
+                err(f"{path}: piece {i} is far outside the building")
 
 
 def middle(building):
@@ -458,14 +540,14 @@ def cell_shares(maps, cell):
 def check_neighbours(tiles):
     """Tiles that touch must meet at the same height and agree on shared objects."""
     pairs = 0
-    for (x, y), (grid, doodads, buildings) in tiles.items():
+    for (x, y), (grid, doodads, buildings, _) in tiles.items():
         for other, mine, theirs in (
                 ((x + 1, y), [row[128] for row in grid], lambda g: [row[0] for row in g]),
                 ((x, y + 1), grid[128], lambda g: g[0])):
             if other not in tiles:
                 continue
             pairs += 1
-            other_grid, other_doodads, other_buildings = tiles[other]
+            other_grid, other_doodads, other_buildings, _ = tiles[other]
             gap = max(abs(a - b) for a, b in zip(mine, theirs(other_grid)))
             if gap > 0.01:
                 err(f"tiles {x},{y} and {other[0]},{other[1]} differ by {gap:.3f} yd at their edge")
@@ -522,6 +604,11 @@ def check_map(root, name):
         print(text, end="")
         errors.extend(found)
     check_neighbours({t: r[2] for t, r in zip(here, results) if r[2]})
+    copies = {}
+    for _, _, tile in results:
+        for path, number in tile[3] if tile else []:
+            copies.setdefault(path, set()).add(number)
+    check_copies(root, copies)
 
 
 def check_tile(job):

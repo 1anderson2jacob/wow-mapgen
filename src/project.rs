@@ -7,15 +7,18 @@ use crate::{
     client::Client,
     dbc,
     grass::Grass,
-    ground::{Ground, SMALL, SMALL_FLOOR, WALKABLE, tile_at},
+    ground::{Ground, REACH, SMALL, SMALL_FLOOR, WALKABLE, tile_at},
     history::{Difference, History, Revision, check_label},
-    model::{Model, Placed},
+    model::{Model, Placed, Surface},
+    refit::{self, Files, Piece},
     scatter::{self, Outcome, Things},
     spec::{Feature, Liquid, MapSpec, Tile, check_folder, number},
     terrain::Terrain,
+    walls::stuck,
     wdl, wdt,
 };
 use anyhow::{Context, Result, bail, ensure};
+use indexmap::IndexMap;
 use std::{
     collections::HashMap,
     fmt::Write,
@@ -26,9 +29,10 @@ use std::{
 };
 use wow_mpq::ArchiveBuilder;
 
-/// One above the last stock locale patch. `Map.dbc` only exists in the locale
-/// archives, so ours has to outrank `patch-enUS-3.MPQ`.
-const PATCH: &str = "patch-enUS-4.MPQ";
+/// One above the last stock patch. The client sorts patches by their path, and
+/// those in `Data` outrank all in `Data/enUS`. `Map.dbc` is only in the latter,
+/// but the list of minimaps only in the former.
+const PATCH: &str = "patch-4.MPQ";
 /// Sector size is 512 << 3 = 4096 bytes, as in the stock archives.
 const PATCH_BLOCK_SIZE: u16 = 3;
 /// Models and buildings on the fullest tiles in Blizzard's own maps.
@@ -37,6 +41,8 @@ const STOCK_MOST_BUILDINGS: usize = 63;
 /// Buildings that a summary has room for.
 const MOST_LISTED: usize = 30;
 const MAP_DBC: &str = "DBFilesClient\\Map.dbc";
+/// Which pictures the client shows on the minimap.
+const MINIMAPS: &str = "textures\\Minimap\\md5translate.trs";
 const LIGHT_DBC: &str = "DBFilesClient\\Light.dbc";
 
 pub struct Project {
@@ -317,10 +323,12 @@ impl Project {
         }
         let mut ground = Ground::new(spec);
         let mut objects = vec![];
-        // How far above the ground each is meant to have its origin.
+        // How far above the ground each is meant to have its origin, if on it.
         let mut usual = vec![];
+        // Buildings that the game won't show, by the one they are in.
+        let mut hidden: IndexMap<&str, Vec<&str>> = IndexMap::new();
         let mut warnings = ground.water.warnings.clone();
-        for (id, feature) in &spec.features {
+        for (id, feature) in spec.bottom_up() {
             let at = match feature {
                 Feature::Object(o) => o.at,
                 Feature::Building(b) => b.at,
@@ -331,14 +339,31 @@ impl Project {
                 warnings.push(format!("{id} is off the map, so it won't appear"));
                 continue;
             };
+            let (z, slope, room) = match feature.on() {
+                None => (z, slope, None),
+                Some((on, height)) => {
+                    let Some(below) = objects.iter().find(|o: &&Placed| o.id == on) else {
+                        warnings.push(format!(
+                            "{id} won't appear, because {on}, which it stands on, doesn't"
+                        ));
+                        continue;
+                    };
+                    let floor = floor_near(id, below, at, height, &mut warnings);
+                    if floor.room.is_some() && matches!(feature, Feature::Building(_)) {
+                        hidden.entry(on).or_default().push(id);
+                    }
+                    (floor.z, floor.slope, floor.room)
+                }
+            };
+            let grounded = feature.on().is_none();
             let o = match feature {
                 Feature::Object(o) => o,
                 Feature::Building(b) => {
-                    let set = sets[id.as_str()];
+                    let set = sets[id];
                     let height = self.heights.get(&b.model).map_or(0.0, |u| u.height);
-                    usual.push(height);
+                    usual.push(grounded.then_some(height));
                     objects.push(Placed {
-                        id: id.clone(),
+                        id: id.to_string(),
                         unique: number(id),
                         path: &b.model,
                         model: &self.furnished[&(b.model.clone(), set)],
@@ -347,19 +372,20 @@ impl Project {
                         lean: [b.lean_front, b.lean_right],
                         scale: 1.0,
                         building: Some(set as u16),
+                        room: None,
                     });
                     continue;
                 }
                 _ => continue,
             };
-            usual.push(0.0);
+            usual.push(grounded.then_some(0.0));
             if slope > 35.0 {
                 warnings.push(format!(
                     "{id} stands on a {slope:.0} degree slope, so one side may float"
                 ));
             }
             objects.push(Placed {
-                id: id.clone(),
+                id: id.to_string(),
                 unique: number(id),
                 path: &o.model,
                 model: &self.models[&o.model],
@@ -368,7 +394,34 @@ impl Project {
                 lean: [0.0; 2],
                 scale: o.scale,
                 building: None,
+                room,
             });
+        }
+        for (o, building) in objects.iter().flat_map(|o| {
+            let near = objects.iter().filter(|b| b.building.is_some());
+            near.filter(|_| o.building.is_none()).map(move |b| (o, b))
+        }) {
+            let Some(stuck) = stuck(o, building) else {
+                continue;
+            };
+            warnings.push(format!(
+                "{} is partly in a wall of {}: its {} goes {:.1} yd into it; {}",
+                o.id,
+                building.id,
+                stuck.side,
+                stuck.yards,
+                match stuck.free {
+                    Some([x, y]) => format!("at [{x}, {y}] it would be free of the walls"),
+                    None => "turn it, or find it another place".to_string(),
+                }
+            ));
+        }
+        for (building, things) in hidden {
+            warnings.push(format!(
+                "{building} has indoor rooms, and the game doesn't show other buildings in \
+                 them: {}. Only objects can stand there",
+                things.join(", ")
+            ));
         }
         warnings.extend(ground.settle(&objects, &usual));
         let mut scatters = vec![];
@@ -439,6 +492,19 @@ impl Project {
         self.check(map, &spec)?;
         let map_dbc = self.client.read(MAP_DBC)?;
         let light_dbc = self.client.read(LIGHT_DBC)?;
+        // Those that may need a copy. Only the finished world tells which do.
+        let mut originals = HashMap::new();
+        for (id, feature) in &spec.features {
+            if let Feature::Building(b) = feature
+                && !spec.standing_on(id).is_empty()
+            {
+                originals.insert(id.as_str(), self.client.building_files(&b.model)?);
+            }
+        }
+        let minimaps = match originals.is_empty() {
+            true => vec![],
+            false => self.client.read(MINIMAPS)?,
+        };
         let world = self.world(&spec)?;
         let base = format!("World\\Maps\\{map}\\{map}");
         let mut files = vec![
@@ -456,9 +522,32 @@ impl Project {
                 wdl::build(&spec.tiles, &world.terrain),
             ),
         ];
-        let mut warnings = world.warnings;
+        let copies = copies(map, &world, &originals)?;
+        for copy in &copies {
+            // The other loose files are in a folder World, too.
+            let stem = copy.path.trim_end_matches(".wmo").replace('/', "\\");
+            let stem = stem.replacen("world", "World", 1);
+            files.push((format!("{stem}.wmo"), copy.files.root.clone()));
+            for (i, group) in copy.files.groups.iter().enumerate() {
+                files.push((format!("{stem}_{i:03}.wmo"), group.clone()));
+            }
+        }
+        let names: Vec<_> = copies.iter().map(|c| (c.original, &*c.path)).collect();
+        if let Some(list) = refit::minimaps(&minimaps, &names) {
+            files.push((MINIMAPS.to_string(), list));
+        }
+        let mut warnings = world.warnings.clone();
         let adts: Vec<Result<adt::Adt>> = thread::scope(|scope| {
-            let build = |tile| adt::build(&spec, &world.ground, &world.objects, world.grass, tile);
+            let build = |tile| {
+                adt::build(
+                    &spec,
+                    &world.ground,
+                    &world.objects,
+                    &copies,
+                    world.grass,
+                    tile,
+                )
+            };
             let work: Vec<_> = spec
                 .tiles
                 .iter()
@@ -503,7 +592,7 @@ impl Project {
             .with_context(|| format!("writing {}", archive.display()))?;
         writeln!(
             report,
-            "  {PATCH} (all of the above, for Data/enUS in the client)"
+            "  {PATCH} (all of the above, for the client's Data folder)"
         )?;
         for warning in warnings {
             writeln!(report, "WARNING {warning}")?;
@@ -668,6 +757,100 @@ impl Project {
             println!("{name} ({} bytes)", data.len());
         }
         Ok(())
+    }
+}
+
+/// A copy of a building with what was put in its indoor rooms.
+pub struct Copy<'a> {
+    /// The id of the building.
+    pub id: &'a str,
+    pub original: &'a str,
+    pub path: String,
+    pub files: Files,
+    /// The furniture set that has the new pieces.
+    pub set: u16,
+}
+
+fn copies<'a>(
+    map: &str,
+    world: &'a World,
+    originals: &HashMap<&str, Files>,
+) -> Result<Vec<Copy<'a>>> {
+    let mut out = vec![];
+    for building in world.objects.iter().filter(|o| o.building.is_some()) {
+        let turn = building.turn();
+        let is_here = |o: &&Placed| {
+            let on = world.spec.features.get(&o.id).and_then(Feature::on);
+            o.is_in_copy() && on.is_some_and(|(on, _)| on == building.id)
+        };
+        let pieces: Vec<Piece> = world
+            .objects
+            .iter()
+            .filter(is_here)
+            .map(|o| Piece {
+                model: o.path,
+                at: turn.undo([0, 1, 2].map(|i| o.at[i] - building.at[i])),
+                turn: turn.to(&o.turn()),
+                scale: o.scale,
+                room: o.room.expect("it is in a room"),
+            })
+            .collect();
+        if pieces.is_empty() {
+            continue;
+        }
+        let original = originals
+            .get(&*building.id)
+            .context("a building wasn't read")?;
+        let set = usize::from(building.building.unwrap_or(0));
+        let (files, set) = refit::refit(original, set, &pieces)
+            .with_context(|| format!("copying {} for {}", building.path, building.id))?;
+        out.push(Copy {
+            id: &building.id,
+            original: building.path,
+            // The server's collision files have no folders, so the name alone
+            // has to be different on every map.
+            path: format!("world/wmo/mapgen/{map}-{}.wmo", building.id).to_lowercase(),
+            files,
+            set,
+        });
+    }
+    Ok(out)
+}
+
+/// The floor of a building that a feature stands on: the one nearest `height` above the building's origin. If there is none, it hangs
+/// at that height, with a warning.
+fn floor_near(
+    id: &str,
+    building: &Placed,
+    [x, y]: [f64; 2],
+    height: f64,
+    warnings: &mut Vec<String>,
+) -> Surface {
+    let wanted = building.at[2] + height;
+    let floors = building.floors(x, y);
+    let off = |floor: &Surface| (floor.z - wanted).abs();
+    let nearest = floors.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
+    if let Some(floor) = nearest.filter(|f| off(f) <= REACH) {
+        return *floor;
+    }
+    let mut heights: Vec<String> = floors
+        .iter()
+        .map(|f| format!("{:.1}", f.z - building.at[2]))
+        .collect();
+    heights.dedup();
+    warnings.push(format!(
+        "{id} hangs in the air: {} has no floor near height {height:.1} at {x:.1}, {y:.1}, {}",
+        building.id,
+        if heights.is_empty() {
+            "nor any other there".to_string()
+        } else {
+            format!("only at {}", heights.join(", "))
+        }
+    ));
+    Surface {
+        z: wanted,
+        slope: 0.0,
+        room: None,
     }
 }
 

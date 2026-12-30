@@ -4,6 +4,7 @@ use crate::{
     grass::Grass,
     ground::{Ground, corner, vertex},
     model::Placed,
+    project::Copy,
     spec::{CHUNK, Liquid, MapSpec, TILE, Tile},
     terrain::Terrain,
     water::{ChunkWater, SIDE},
@@ -76,6 +77,7 @@ pub fn build(
     spec: &MapSpec,
     ground: &Ground,
     objects: &[Placed],
+    copies: &[Copy],
     grass: &Grass,
     tile: Tile,
 ) -> Result<Adt> {
@@ -115,10 +117,18 @@ pub fn build(
     let [north, west] = corner(tile);
     let (buildings, here): (Vec<&Placed>, Vec<&Placed>) = objects
         .iter()
+        .filter(|o| !o.is_in_copy())
         .filter(|o| o.touches([north - TILE, west - TILE], [north, west]))
         .partition(|o| o.building.is_some());
     let models = paths(&here);
-    let building_files = paths(&buildings);
+    let copy_of = |o: &Placed| copies.iter().find(|c| c.id == o.id);
+    let mut building_files: Vec<&str> = vec![];
+    for o in &buildings {
+        let file = copy_of(o).map_or(o.path, |c| &c.path);
+        if !building_files.contains(&file) {
+            building_files.push(file);
+        }
+    }
 
     let mut adt = AdtBuilder::new()
         .with_version(AdtVersion::WotLK)
@@ -169,7 +179,9 @@ pub fn build(
     }
     for o in &buildings {
         let [lo, hi] = o.extent();
-        let file = building_files.iter().position(|f| *f == o.path);
+        let copy = copy_of(o);
+        let path = copy.map_or(o.path, |c| &c.path);
+        let file = building_files.iter().position(|f| *f == path);
         // East, up and south, as for models.
         let place = |x: f64, y: f64, z: f64| [middle - y, z, middle - x].map(|v| v as f32);
         adt = adt.add_wmo_placement(WmoPlacement {
@@ -184,7 +196,7 @@ pub fn build(
             extents_min: place(hi[0], hi[1], lo[2]),
             extents_max: place(lo[0], lo[1], hi[2]),
             flags: 0,
-            doodad_set: o.building.unwrap_or(0),
+            doodad_set: copy.map_or(o.building.unwrap_or(0), |c| c.set),
             name_set: 0,
             // Blizzard's files always have 0: buildings can't be scaled.
             scale: 0,

@@ -1,0 +1,312 @@
+{
+  "id": 903,
+  "name": "Mapgen Trees",
+  "tiles": [[31, 32]],
+  "base_height": 20.0,
+  "base_texture": "tileset/elwynn/elwynngrassbase.blp",
+  "light_from_map": 0,
+  "area_id": 12,
+  "last_feature": 38,
+  "features": {
+    "building-1": {
+      "kind": "building",
+      "note": "has furniture on its upper floor",
+      "model": "world/wmo/azeroth/buildings/nsabbey/nsabbey.wmo",
+      "at": [-430.0, 430.0],
+      "facing": 180.0
+    },
+    "building-2": {
+      "kind": "building",
+      "note": "carries the tree village",
+      "model": "world/wmo/dungeon/terokkar_trees/terokkar_tree_micro.wmo",
+      "at": [-260.0, 150.0]
+    },
+    "object-3": {
+      "kind": "object",
+      "note": "a table with two chairs",
+      "model": "world/generic/human/passive doodads/tables/inntablesmall.m2",
+      "at": [-419.6, 467.5],
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-4": {
+      "kind": "object",
+      "model": "world/generic/human/passive doodads/chairs/generalchairloend01.m2",
+      "at": [-419.6, 469.6],
+      "facing": 270.0,
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-5": {
+      "kind": "object",
+      "model": "world/generic/human/passive doodads/chairs/generalchairloend01.m2",
+      "at": [-419.6, 465.4],
+      "facing": 90.0,
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-6": {
+      "kind": "object",
+      "note": "along the wall",
+      "model": "world/generic/human/passive doodads/beds/bunkbed01.m2",
+      "at": [-434.6, 449.5],
+      "facing": 90.0,
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-7": {
+      "kind": "object",
+      "note": "back against the wall, books to the corridor",
+      "model": "world/generic/human/passive doodads/bookshelves/abbeyshelf01_unselectable.m2",
+      "at": [-418.85, 461.0],
+      "facing": 90.0,
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-8": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-419.2, 445.0],
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-9": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-419.3, 453.5],
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-10": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-434.8, 466.0],
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-11": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-434.9, 467.3],
+      "facing": 40.0,
+      "on": "building-1",
+      "height": 9.1
+    },
+    "object-12": {
+      "kind": "object",
+      "note": "on top of the two others",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-434.85, 466.6],
+      "facing": 70.0,
+      "on": "building-1",
+      "height": 9.1,
+      "raise": 1.0
+    },
+    "building-13": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-260.0, 269.0],
+      "facing": 292.0,
+      "on": "building-2",
+      "height": 45.3
+    },
+    "building-14": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-238.0, 259.0],
+      "facing": 197.0,
+      "on": "building-2",
+      "height": 45.3
+    },
+    "building-15": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-269.0, 249.0],
+      "facing": 18.0,
+      "on": "building-2",
+      "height": 45.1
+    },
+    "building-16": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-250.0, 172.0],
+      "facing": 257.0,
+      "on": "building-2",
+      "height": 44.2
+    },
+    "building-17": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-235.0, 150.0],
+      "facing": 168.0,
+      "on": "building-2",
+      "height": 44.2
+    },
+    "building-18": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-161.0, 388.0],
+      "facing": 242.0,
+      "on": "building-2",
+      "height": 73.9
+    },
+    "building-19": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-159.0, 379.0],
+      "facing": 200.0,
+      "on": "building-2",
+      "height": 85.6
+    },
+    "building-20": {
+      "kind": "building",
+      "model": "world/wmo/outland/arokkoabuildings/arakkoahut.wmo",
+      "at": [-165.0, 361.0],
+      "facing": 110.0,
+      "on": "building-2",
+      "height": 85.6
+    },
+    "object-21": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-259.86, 271.86],
+      "facing": 292.0,
+      "on": "building-13",
+      "height": 0.4
+    },
+    "object-22": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-262.72, 261.86],
+      "facing": 292.0,
+      "on": "building-2",
+      "height": 45.32
+    },
+    "object-23": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-235.16, 258.61],
+      "facing": 197.0,
+      "on": "building-14",
+      "height": 0.4
+    },
+    "object-24": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-244.88, 262.34],
+      "facing": 197.0,
+      "on": "building-2",
+      "height": 45.32
+    },
+    "object-25": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-271.84, 249.34],
+      "facing": 18.0,
+      "on": "building-15",
+      "height": 0.4
+    },
+    "object-26": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-265.28, 255.68],
+      "facing": 18.0,
+      "on": "building-2",
+      "height": 45.5
+    },
+    "object-27": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-248.25, 174.26],
+      "facing": 257.0,
+      "on": "building-16",
+      "height": 0.4
+    },
+    "object-28": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-246.19, 165.37],
+      "facing": 257.0,
+      "on": "building-2",
+      "height": 44.2
+    },
+    "object-29": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-232.71, 148.29],
+      "facing": 168.0,
+      "on": "building-17",
+      "height": 0.4
+    },
+    "object-30": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-241.56, 146.08],
+      "facing": 168.0,
+      "on": "building-2",
+      "height": 44.2
+    },
+    "object-31": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-158.72, 389.73],
+      "facing": 242.0,
+      "on": "building-18",
+      "height": 0.4
+    },
+    "object-32": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-162.48, 372.2],
+      "facing": 242.0,
+      "on": "building-2",
+      "height": 86.07
+    },
+    "object-33": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-156.15, 378.76],
+      "facing": 200.0,
+      "on": "building-19",
+      "height": 0.4
+    },
+    "object-34": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-164.6, 373.34],
+      "facing": 200.0,
+      "on": "building-2",
+      "height": 85.6
+    },
+    "object-35": {
+      "kind": "object",
+      "model": "world/generic/passivedoodads/barrel/barrel01.m2",
+      "at": [-165.24, 358.15],
+      "facing": 110.0,
+      "on": "building-20",
+      "height": 0.4
+    },
+    "object-36": {
+      "kind": "object",
+      "model": "world/expansion01/doodads/generic/arakkoa/torch/ak_torch01.m2",
+      "at": [-170.66, 366.6],
+      "facing": 110.0,
+      "on": "building-2",
+      "height": 85.6
+    },
+    "level-37": {
+      "kind": "level",
+      "note": "hill under the third trunk, whose foot is 36 yards above the tree's origin",
+      "points": [[-175.0, 372.0, 64.5]],
+      "width": 64.0,
+      "edge": 75.0
+    },
+    "level-38": {
+      "kind": "level",
+      "note": "hill under the second trunk, whose foot is 12 yards above the tree's origin",
+      "points": [[-159.0, 272.0, 39.5]],
+      "width": 40.0,
+      "edge": 45.0
+    }
+  }
+}

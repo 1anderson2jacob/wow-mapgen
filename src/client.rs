@@ -3,30 +3,30 @@
 use crate::{
     building::{Building, is_group},
     model::Model,
+    refit::Files,
     spec::asset_path,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{collections::HashSet, path::Path};
 use wow_mpq::PatchChain;
 
-/// Stock archives, lowest to highest priority. `{l}` is the locale.
-/// Custom archives (patch-A.MPQ and so on) are deliberately not read.
+/// Stock archives, lowest to highest priority, in the order that the client
+/// uses. `{l}` is the locale. Custom archives (patch-A.MPQ and so on) are
+/// deliberately not read.
 const STOCK: &[&str] = &[
     "common.MPQ",
     "common-2.MPQ",
     "expansion.MPQ",
     "lichking.MPQ",
+    "{l}/locale-{l}.MPQ",
+    "{l}/expansion-locale-{l}.MPQ",
+    "{l}/lichking-locale-{l}.MPQ",
+    "{l}/patch-{l}.MPQ",
     "patch.MPQ",
+    "{l}/patch-{l}-2.MPQ",
+    "{l}/patch-{l}-3.MPQ",
     "patch-2.MPQ",
     "patch-3.MPQ",
-];
-const STOCK_LOCALE: &[&str] = &[
-    "locale-{l}.MPQ",
-    "expansion-locale-{l}.MPQ",
-    "lichking-locale-{l}.MPQ",
-    "patch-{l}.MPQ",
-    "patch-{l}-2.MPQ",
-    "patch-{l}-3.MPQ",
 ];
 
 /// The file with the shine of a ground texture. If it is missing, the client
@@ -45,11 +45,10 @@ impl Client {
         if !data.is_dir() {
             bail!("{} has no Data folder", root.display());
         }
-        let shared = STOCK.iter().map(|n| data.join(n));
-        let localized = STOCK_LOCALE
+        let paths: Vec<_> = STOCK
             .iter()
-            .map(|n| data.join(locale).join(n.replace("{l}", locale)));
-        let paths: Vec<_> = shared.chain(localized).collect();
+            .map(|n| data.join(n.replace("{l}", locale)))
+            .collect();
         // The library's own errors don't say which file is missing.
         for path in &paths {
             ensure!(path.is_file(), "{} is missing", path.display());
@@ -84,6 +83,19 @@ impl Client {
         let stem = name.strip_suffix(".wmo").unwrap_or(name);
         Building::read(&root, |i| self.read(&format!("{stem}_{i:03}.wmo")))
             .with_context(|| format!("reading {name}"))
+    }
+
+    /// The files of a building as they are.
+    pub fn building_files(&mut self, name: &str) -> Result<Files> {
+        let root = self.read(name)?;
+        let stem = name.strip_suffix(".wmo").unwrap_or(name);
+        // After the version, the header starts with the counts of textures and
+        // groups.
+        let count = root.get(24..28).context("the building is cut short")?;
+        let count = u32::from_le_bytes(count.try_into().expect("4 bytes"));
+        let groups = (0..count).map(|i| self.read(&format!("{stem}_{i:03}.wmo")));
+        let groups = groups.collect::<Result<_>>()?;
+        Ok(Files { root, groups })
     }
 
     /// Every whole building, in the spec's form.

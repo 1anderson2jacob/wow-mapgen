@@ -294,6 +294,7 @@ pub fn place<'a>(
             lean: [0.0; 2],
             scale,
             building: None,
+            room: None,
         };
         Some((placed, slope))
     };

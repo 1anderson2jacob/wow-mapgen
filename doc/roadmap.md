@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 30, 2026 · updated after building the indoor routes of 2e. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Dec 30, 2026 · updated after building things on floors in 2e. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -23,8 +23,8 @@ An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human 
 - Server core: AzerothCore.
 - Lighting is chosen per map, when making a real map (the user, 29 Dec 2026). Until then maps copy Eastern Kingdoms' light.
 - Buildings come in three steps, 2d to 2f, and the goal is to place any building, not a chosen few (the user, 29 Dec 2026).
-- Points can have a height: `[x, y]` is ground level, `[x, y, z]` the floor nearest `z`. Things on a building name it in `on` and the floor by `height` above its origin, and move with it (the user, 30 Dec 2026).
-- 2e is built in this order: grass, walking indoors, things on floors, bridges (the user, 30 Dec 2026). Grass and walking indoors are **[impl]**.
+- Points can have a height: `[x, y]` is ground level, `[x, y, z]` the floor nearest `z`. Things on a building name it in `on` and the floor by `height` above its origin, and move with it (the user, 30 Dec 2026). **[impl]**
+- 2e is built in this order: grass, walking indoors, things on floors, bridges (the user, 30 Dec 2026). All but bridges is **[impl]**.
 - Uneven ground under a building gets a warning; nothing flattens it unasked (the user, 29 Dec 2026). **[impl]**
 - Buildings stand at the height Blizzard usually gives them (the user, 29 Dec 2026). **[impl]**
 - Choices such as the viewer are the user's: ask, don't settle them.
@@ -42,7 +42,7 @@ These took testing to find out, so don't assume otherwise without a new test.
 - A map without a map-wide row in `Light.dbc` shows a bright green haze. Copying another map's row fixes it (confirmed in game).
 - A ground texture without its `_s.blp` file shows as bright green, unless the client's `specular` setting is 0 (confirmed in game, 29 Dec 2026).
 - The client crashes while loading the character list if a character is logged out on a map that its patches no longer have (30 Dec 2026).
-- `Map.dbc` exists only in the locale archives, so the patch must be `Data/enUS/patch-enUS-4.MPQ` to outrank the stock ones.
+- The client sorts patches by their path, backwards. So `Data/patch-3.MPQ` outranks everything in `Data/enUS`, and our patch has to be `Data/patch-4.MPQ`. This is what `Wow.exe` does (30 Dec 2026). Before, it was in `Data/enUS`, which was enough for `Map.dbc`, because that is only there, but not for the list of minimaps, which is only in `Data`.
 
 **Map files**
 
@@ -66,6 +66,12 @@ These took testing to find out, so don't assume otherwise without a new test.
 - Each chunk lists every building whose box touches it. Unlike a model's, that box is turned with the building. This gives the same lists for all but 5 of those 10,931 placements.
 - The origin is often not at ground level: the farm's is 3.1 yards below, and the guard tower's 3.3 above. 1,512 of the 1,985 buildings stand on the ground of some stock map. Of the 579 used at least three times, 387 mostly stand within a yard of their usual height.
 - Buildings can't be scaled, and none shares a unique id with a model on its tile.
+- No stock hut stands on a Terokkar tree. Of the 135 arakkoa huts, houses and tents, 125 stand on the ground at their usual height. The other 10 are destroyed huts and tents that are sunk deeper into it. Many are inside the box around a tree, which reaches far beyond its trunk. So there is no stock example of a building's height on another one, and ours use the height they have above the ground (30 Dec 2026).
+- `terokkar_tree_micro` has level rings around its trunks, 45, 74 and 86 yards above its origin, with room for the smallest hut. The user walked up to them in the client (30 Dec 2026). Its three trunks stand at different heights: the feet of the second and third are 12 and 36 yards above its origin, so on level ground they float. Stock maps have hills there. A warning says so.
+- The client doesn't show map models that stand in a building's indoor rooms (groups with flag 0x2000). Ten pieces of furniture in the abbey's Hall of Arms stayed invisible (the user, 30 Dec 2026), while barrels in huts without indoor rooms showed. Blizzard avoids it too: in 317 stock buildings with indoor rooms, 97 map models stand on floors of outdoor groups and 2 in indoor rooms. So such things go into a copy of the building.
+- Furniture in stock buildings: every piece is listed by a room, its colour is mostly close to that of the nearest piece in the room, and the last byte of the colour is 255. The header may count more pieces than there are. The minimap of indoor rooms goes by the building's file name, in `md5translate.trs`, so a copy needs lines of its own.
+- Walls that are meant to stand in the ground are open at the bottom, with nothing of the building below them. Of 4,376 such feet of upright stock buildings, 98.8% are in the ground (30 Dec 2026). `src/feet.rs` has the rule. It comes from the model alone (the user's idea), and stock maps only served to check it. It isn't about trees: on level ground, 23 of 985 ordinary buildings get the warning, and following it is enough for 19 of them.
+- Of 1,495 solid pieces of furniture on floors of stock buildings, 5% go more than half a yard into a wall, or more than 30% of their size. 8 to 10% stand that far in other furniture, mostly chairs under tables. So only walls get a warning (30 Dec 2026). It found six torches on `MapgenTrees` that nobody had noticed.
 - Working doors aren't part of ordinary buildings, only the openings. This goes by the names of their furniture.
 - The fullest stock tile has 63 buildings.
 - Of 1,617 openings between rooms that are about the size of a door, 99% are at least 2 yards wide and half at least 3.8. Only 705 buildings mark such openings, so they are no way to find doors.
@@ -75,7 +81,7 @@ These took testing to find out, so don't assume otherwise without a new test.
 
 - Its extractor only takes the furniture set that a placement names, not the basic set that comes with it.
 - Players swim where water is deeper than 0.75 of their height, about 1.5 yards. Lava burns.
-- Its extractor lets the shared archives outrank the locale ones, unlike the client. A map with the folder name of a stock one, such as `Test`, comes out as the stock one.
+- Its extractor lets the shared archives outrank the locale ones, as the client does with patches. A map with the folder name of a stock one, such as `Test`, comes out as the stock one.
 - Its pathing data allows slopes up to 60°, so creatures may cross some that players can't.
 - After any change to ground or objects, the server needs new files for that map as well as the client patch. Run `map_extractor` and `vmap4_extractor` on a client with the patch installed, then `vmap4_assembler`, then `mmaps_generator <map id> --config <mmaps-config.yaml>`. Copy the map's files from `maps`, `vmaps` and `mmaps` into the server's data folder.
 - A new map id also needs a row in the server's own `dbc/Map.dbc`. The client patch holds one map, so keep the rows of the others when adding it.
@@ -106,7 +112,7 @@ You write something like "a wooded valley with a lake and a small village", and 
 | **2b Revisions and undo** **[impl]** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
 | **2c Water** **[impl]** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
 | **2d Buildings from the outside** **[impl]** | Any building can be placed on the ground. It is solid, scatters keep off it, and furniture can be chosen. | The buildings look right in the client, and routes lead around them. |
-| **2e Indoors** (walking is **[impl]**) | Floors, stairs and doorways, then bridges. Things can stand on a building's floor. | A player can walk in and upstairs, and `find_route` gives the same way. |
+| **2e Indoors** (all but bridges is **[impl]**) | Floors, stairs and doorways, then bridges. Things can stand on a building's floor. | A player can walk in and upstairs, and `find_route` gives the same way. |
 | **2f Underground** | Holes in the ground, for cellars, mines and caves. | A player can walk into a mine and a cellar, and `find_route` gives the same way. |
 
 Our answers for `MapgenHouses` were compared with AzerothCore's pathing data at 5,140 random floors (30 Dec 2026). Both reach 1,490 and neither reaches 3,206. Only we reach 175, of which 145 are narrow strips along walls and edges. Only AzerothCore reaches 269, of which 203 are in the shipwreck: it allows steps of up to 1.6 yards.
@@ -150,6 +156,10 @@ The largest risk is quality: a map can pass every check and still look empty or 
 
 - [x] Do indoor routes work in the client? Yes, to the top of the guard tower and to the abbey's upper floor (the user, 30 Dec 2026).
 - [x] Do buildings stand at the right height in the client? Yes, all eight on the test map, one of them leaning and one on a hillside. A chosen furniture set shows, and furniture blocks players (the user, 30 Dec 2026).
+- [x] How should things get into indoor rooms? In a copy of the building with its own furniture (the user, 30 Dec 2026). A copy of the abbey is 1.1 MB (0.6 packed), half of the 787 buildings with indoor rooms are under 0.6 MB, and Stormwind is 38 MB (20 packed).
+- [x] Do copies of buildings look right in the client? Yes: the new furniture shows, is lit like the room and blocks players, and the building's own is still there (the user, 30 Dec 2026).
+- [x] Does a copy's minimap show, now that the patch is in `Data`? Yes (the user, 30 Dec 2026).
+- [ ] Should maps have objects that players can interact with, such as chairs to sit in, doors, chests, mailboxes, ore and herbs, or portals? Models in a map or building are only scenery. Whatever reacts to a click is a game object that the server spawns from its database, often with the same model: AzerothCore has 2,185 kinds of chair with the model of our wooden one. So they would belong with creatures and quests, below.
 - [ ] Should there be deep sea that tires swimmers, to keep players from the edge of the map?
 - [x] Should 2c (water) come before 2b (undo)? Yes (the user, 29 Dec 2026).
 - [ ] Should a map have different sky, fog, zone names and music in different places? The whole map shares one of each today.
@@ -165,15 +175,15 @@ The largest risk is quality: a map can pass every check and still look empty or 
 - Rust unit tests for the spec, ground, routes, models and DBC files.
 - `tools/test_check.py` and `tools/test_server.py` test the checker, the server's answers, buildings and undo.
 - `tools/check.py` and `tools/check_mpq.py` run on every build. Each new rule must also pass on stock maps, or the rule is wrong.
-- `tools/test_server.py` also walks 60 routes into buildings over the triangles in the game's files, with code of its own.
+- `tools/test_server.py` also walks 60 routes into buildings over the triangles in the game's files, with code of its own. It compares things on floors with the same triangles, before and after their buildings are moved and turned.
 - AzerothCore's extraction and pathing tools, as a second opinion on walkability.
 - In game: the user reports results.
 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (grass and walking are built; things on floors and bridges are next), then 2f underground.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (grass, walking and things on floors are built; bridges are next), then 2f underground.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 
-Out of scope for now: creatures, NPCs and quests, until the question above is answered.
+Out of scope for now: creatures, NPCs, quests and objects that players can interact with, until the questions above are answered.

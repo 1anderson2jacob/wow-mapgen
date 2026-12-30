@@ -4,7 +4,7 @@
 //! Positions are world coordinates in yards, as `.gps` shows them in game:
 //! x grows north, y grows west, z is up.
 
-use crate::{building::is_group, scatter};
+use crate::{building::is_group, model::Turn, scatter};
 use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexMap;
 use schemars::JsonSchema;
@@ -13,7 +13,7 @@ use serde_json::{
     Map, Value,
     ser::{Formatter, PrettyFormatter},
 };
-use std::{fs, io, path::Path, process};
+use std::{collections::HashSet, fs, io, path::Path, process};
 
 pub const TILE: f64 = 1600.0 / 3.0;
 pub const CHUNK: f64 = TILE / 16.0;
@@ -223,8 +223,8 @@ impl Liquid {
     }
 }
 
-/// A model standing on the ground: a tree, rock, fence and so on. Only .m2
-/// models; for a .wmo, use a building.
+/// A model standing on the ground or on a building's floor: a tree, rock,
+/// barrel and so on. Only .m2 models; for a .wmo, use a building.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
@@ -240,7 +240,15 @@ pub struct Object {
     pub facing: f64,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub scale: f64,
-    /// Yards above the ground. Negative sinks it in.
+    /// Id of the building that it stands on, instead of on the ground. It then
+    /// moves and turns with that building.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// Which floor of that building: the one nearest this many yards above the
+    /// building's origin. inspect shows it for each floor. Only used with `on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// Yards above the ground or floor. Negative sinks it in.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub raise: f64,
 }
@@ -248,8 +256,9 @@ pub struct Object {
 /// A house, tower, castle, ruin or other whole building (.wmo). It stands as
 /// high above the ground as Blizzard usually has it, so give it level ground: a
 /// level at least as wide, added first. A warning says where the ground doesn't
-/// fit. Scatters keep off it. Routes lead around it, because its inside isn't
-/// worked out yet. Buildings can't be scaled.
+/// fit. Scatters keep off it. Routes lead through its doorways and up its
+/// stairs. Objects and other buildings can stand on its floors. Buildings can't
+/// be scaled.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Building {
@@ -263,7 +272,16 @@ pub struct Building {
     /// Where its front points, in degrees counterclockwise: 0 north, 90 west.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub facing: f64,
-    /// Yards above its usual height. Negative sinks it in.
+    /// Id of another building that it stands on, instead of on the ground, such
+    /// as a giant tree. It then moves and turns with that building.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// Which floor of that building: the one nearest this many yards above that
+    /// building's origin. inspect shows it for each floor. Only used with `on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// Yards above its usual height over the ground or floor. Negative sinks it
+    /// in.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub raise: f64,
     /// Name of a furniture set to add to what is always there. find_assets
@@ -562,9 +580,90 @@ impl MapSpec {
             .with_context(|| format!("there is no feature {id}"))
     }
 
+    /// Ids of what stands on a building, without what stands on that in turn.
+    pub fn standing_on(&self, building: &str) -> Vec<String> {
+        let all = self.features.iter();
+        all.filter(|(_, f)| f.on().is_some_and(|(on, _)| on == building))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The features in their order, except that a building always comes before
+    /// what stands on it.
+    pub fn bottom_up(&self) -> Vec<(&str, &Feature)> {
+        let (mut out, mut done) = (vec![], HashSet::new());
+        for id in self.features.keys() {
+            let (mut stack, mut next) = (vec![], Some(id.as_str()));
+            while let Some(id) = next.filter(|id| done.insert(*id)) {
+                let feature = &self.features[id];
+                stack.push((id, feature));
+                next = feature.on().map(|(on, _)| on);
+            }
+            out.extend(stack.into_iter().rev());
+        }
+        out
+    }
+
+    /// Checks that whatever stands on something stands on a building, and
+    /// nothing on itself.
+    fn check_standing(&self) -> Result<()> {
+        for id in self.features.keys() {
+            let mut stack = vec![id.as_str()];
+            while let Some((on, _)) = self.features[stack[stack.len() - 1]].on() {
+                let above = stack[stack.len() - 1];
+                match self.features.get(on) {
+                    Some(Feature::Building(_)) => {}
+                    Some(_) => bail!("{above} can't stand on {on}, only on a building"),
+                    None => bail!("{above} stands on {on}, which isn't on the map"),
+                }
+                ensure!(!stack.contains(&on), "{on} can't stand on itself");
+                stack.push(on);
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves and turns what stands on a building along with it, given how the
+    /// building was before. Adds the ids to `moved`.
+    fn carry(&mut self, id: &str, old: &Building, moved: &mut Vec<String>) {
+        let Some(Feature::Building(new)) = self.features.get(id) else {
+            return;
+        };
+        let new = new.clone();
+        let place = |b: &Building| (b.at, b.facing, b.lean_front, b.lean_right);
+        if place(old) == place(&new) {
+            return;
+        }
+        let turn = |b: &Building| Turn::new(b.facing, [b.lean_front, b.lean_right]);
+        // A thousandth of a yard, so that no long fractions end up in the file.
+        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        for id in self.standing_on(id) {
+            let feature = &mut self.features[&id];
+            let before = feature.clone();
+            let (at, facing, height) = match feature {
+                Feature::Object(o) => (&mut o.at, &mut o.facing, &mut o.height),
+                Feature::Building(b) => (&mut b.at, &mut b.facing, &mut b.height),
+                _ => continue,
+            };
+            let up = height.unwrap_or(0.0);
+            let p = [at[0] - old.at[0], at[1] - old.at[1], up];
+            let p = turn(&new).apply(turn(old).undo(p));
+            *at = [round(new.at[0] + p[0]), round(new.at[1] + p[1])];
+            *height = Some(round(p[2]));
+            if new.facing != old.facing {
+                *facing = round((*facing + new.facing - old.facing).rem_euclid(360.0));
+            }
+            moved.push(id.clone());
+            if let Feature::Building(before) = before {
+                self.carry(&id, &before, moved);
+            }
+        }
+    }
+
     /// Replaces the given fields of a feature, or of one thing in a scatter. A
-    /// null puts a field back to its default.
-    pub fn change(&mut self, id: &str, set: Map<String, Value>) -> Result<()> {
+    /// null puts a field back to its default. Returns the ids of what moved
+    /// along, because it stands on the feature.
+    pub fn change(&mut self, id: &str, set: Map<String, Value>) -> Result<Vec<String>> {
         if let Some((scatter, key)) = self.scatter_of(id)? {
             let old = scatter.changes.get(key).cloned().unwrap_or_default();
             let mut new: Change = merge(&old, set).with_context(|| format!("changing {id}"))?;
@@ -574,7 +673,7 @@ impl MapSpec {
             } else {
                 scatter.changes.insert(key.to_string(), new);
             }
-            return Ok(());
+            return Ok(vec![]);
         }
         let feature = self
             .features
@@ -590,8 +689,14 @@ impl MapSpec {
             *new = new.or(*old);
         }
         changed.tidy();
-        *feature = changed;
-        Ok(())
+        let old = std::mem::replace(feature, changed);
+        // Going from one to the next would never end if they stood in a circle.
+        self.check_standing()?;
+        let mut moved = vec![];
+        if let Feature::Building(old) = old {
+            self.carry(id, &old, &mut moved);
+        }
+        Ok(moved)
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -641,7 +746,7 @@ impl MapSpec {
                 bail!("{id} and {other} have the same number");
             }
         }
-        Ok(())
+        self.check_standing()
     }
 }
 
@@ -701,6 +806,17 @@ impl Feature {
             Feature::Building(_) => "building",
             Feature::Scatter(_) => "scatter",
         }
+    }
+
+    /// The id of the building that it stands on, and the height of the floor
+    /// above that building's origin. None if it stands on the ground.
+    pub fn on(&self) -> Option<(&str, f64)> {
+        let (on, height) = match self {
+            Feature::Object(o) => (&o.on, o.height),
+            Feature::Building(b) => (&b.on, b.height),
+            _ => return None,
+        };
+        Some((on.as_deref()?, height?))
     }
 
     /// The seed, for features that have one.
@@ -778,12 +894,16 @@ impl Feature {
             Feature::Object(o) => {
                 numbers.extend(o.at);
                 numbers.extend([o.facing, o.raise]);
+                numbers.extend(o.height);
+                check_floor(&o.on, o.height)?;
                 check_model(&o.model)?;
                 check_scale(o.scale)?;
             }
             Feature::Building(b) => {
                 numbers.extend(b.at);
                 numbers.extend([b.facing, b.raise]);
+                numbers.extend(b.height);
+                check_floor(&b.on, b.height)?;
                 ensure!(
                     b.model.starts_with("world/") && b.model.ends_with(".wmo"),
                     "{:?} is not a building: expected world/....wmo",
@@ -917,6 +1037,15 @@ impl Scatter {
     }
 }
 
+fn check_floor(on: &Option<String>, height: Option<f64>) -> Result<()> {
+    ensure!(
+        on.is_some() == height.is_some(),
+        "on and height go together: the id of a building, and the height of one of its floors \
+         above its origin, which inspect shows"
+    );
+    Ok(())
+}
+
 fn check_scale(scale: f64) -> Result<()> {
     ensure!((0.05..=20.0).contains(&scale), "scale must be 0.05 to 20");
     Ok(())
@@ -1038,6 +1167,10 @@ mod tests {
             json!({"kind": "building", "model": "world/a.m2", "at": [0, 0]}),
             json!({"kind": "building", "model": "world/a_001.wmo", "at": [0, 0]}),
             json!({"kind": "building", "model": "world/a.wmo", "at": [0, 0], "lean_front": 99}),
+            json!({"kind": "object", "model": "world/a.m2", "at": [0, 0], "height": 3}),
+            json!({"kind": "object", "model": "world/a.m2", "at": [0, 0], "on": "building-9"}),
+            json!({"kind": "object", "model": "world/a.m2", "at": [0, 0], "on": "building-9",
+                "height": 3}),
             json!({"kind": "water"}),
             json!({"kind": "water", "height": 5, "width": 9}),
             json!({"kind": "water", "height": 5, "area": [[0, 0], [9, 9]]}),
@@ -1058,13 +1191,92 @@ mod tests {
         }
     }
 
+    /// A tree with a hut on it, a barrel in the hut, and one on the ground.
+    fn tree() -> MapSpec {
+        let mut s = spec();
+        for f in [
+            json!({"kind": "building", "model": "world/tree.wmo", "at": [100, 200]}),
+            json!({"kind": "building", "model": "world/hut.wmo", "at": [110, 200], "facing": 350,
+                "on": "building-1", "height": 30}),
+            json!({"kind": "object", "model": "world/barrel.m2", "at": [110, 203],
+                "on": "building-2", "height": 1.5}),
+            json!({"kind": "object", "model": "world/barrel.m2", "at": [110, 203]}),
+        ] {
+            s.add(feature(f).unwrap());
+        }
+        s.validate().unwrap();
+        s
+    }
+
+    fn set(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn what_stands_on_a_building_moves_and_turns_with_it() {
+        let place = |s: &MapSpec, id: &str| match &s.features[id] {
+            Feature::Object(o) => (o.at, o.facing, o.height),
+            Feature::Building(b) => (b.at, b.facing, b.height),
+            _ => unreachable!(),
+        };
+        let mut s = tree();
+        let before = s.clone();
+        let moved = s
+            .change("building-1", set(json!({"at": [0, 0], "facing": 90})))
+            .unwrap();
+        assert_eq!(moved, ["building-2", "object-3"]);
+        assert_eq!(place(&s, "building-2"), ([0.0, 10.0], 80.0, Some(30.0)));
+        assert_eq!(place(&s, "object-3"), ([-3.0, 10.0], 90.0, Some(1.5)));
+        assert_eq!(s.features["object-4"], before.features["object-4"]);
+        // The hut alone takes only the barrel.
+        let moved = s.change("building-2", set(json!({"at": [5, 10]}))).unwrap();
+        assert_eq!(moved, ["object-3"]);
+        assert_eq!(place(&s, "object-3").0, [2.0, 10.0]);
+        // Leaning to the front, which is west now, lowers what is there.
+        s.change("building-1", set(json!({"lean_front": 90})))
+            .unwrap();
+        assert_eq!(place(&s, "building-2"), ([5.0, 30.0], 80.0, Some(-10.0)));
+        // Nothing moves when a building only changes otherwise.
+        let moved = s.change("building-1", set(json!({"raise": 3}))).unwrap();
+        assert!(moved.is_empty());
+        s.validate().unwrap();
+    }
+
+    #[test]
+    fn things_stand_on_buildings_and_not_in_circles() {
+        let mut s = tree();
+        assert_eq!(s.standing_on("building-1"), ["building-2"]);
+        let circle = json!({"on": "building-2", "height": 1, "at": [0, 0]});
+        assert!(s.clone().change("building-1", set(circle)).is_err());
+        let own = json!({"on": "building-1", "height": 1});
+        assert!(s.clone().change("building-1", set(own)).is_err());
+        let barrel = json!({"on": "object-4", "height": 1});
+        assert!(s.clone().change("object-3", set(barrel)).is_err());
+        // Ids don't depend on the order, so a later building can be below.
+        let late = json!({"kind": "building", "model": "world/rock.wmo", "at": [0, 0]});
+        s.add(feature(late).unwrap());
+        s.change("building-1", set(json!({"on": "building-5", "height": 1})))
+            .unwrap();
+        let order: Vec<&str> = s.bottom_up().iter().map(|(id, _)| *id).collect();
+        let want = [
+            "building-5",
+            "building-1",
+            "building-2",
+            "object-3",
+            "object-4",
+        ];
+        assert_eq!(order, want);
+        s.remove("building-2").unwrap();
+        let e = s.validate().unwrap_err().to_string();
+        assert!(e.contains("object-3 stands on building-2"), "{e}");
+    }
+
     #[test]
     fn one_thing_in_a_scatter_can_change_and_go() {
         let mut s = spec();
         let trees = json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 5});
         let id = s.add(feature(trees).unwrap());
         let before = s.clone();
-        let set = |v: Value| v.as_object().unwrap().clone();
         let tree = format!("{id}/8000.9000");
         s.change(&tree, set(json!({"at": [1, 2], "model": "World\\B.mdx"})))
             .unwrap();

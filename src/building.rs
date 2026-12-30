@@ -8,12 +8,13 @@
 
 use crate::{
     client::Client,
+    feet::{Foot, Part, feet},
     model::{Model, Placed, Point},
     spec::{CHUNK, TILE, asset_path},
 };
 use anyhow::{Context, Result, bail};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write,
     io::Cursor,
     path::Path,
@@ -30,6 +31,9 @@ pub struct Building {
     /// Lowest and highest corner, in the building's own axes (front, left, up).
     pub bounds: [Point; 2],
     walls: Vec<[Point; 3]>,
+    /// The number of the indoor room that each of those is in.
+    rooms: Vec<Option<u32>>,
+    pub feet: Vec<Foot>,
     /// The first set is always there. A placement can add one of the others.
     pub sets: Vec<Set>,
     /// Whether there is water or another liquid inside.
@@ -49,6 +53,8 @@ pub struct Thing {
     /// Its rotation as a quaternion, x, y, z, w.
     turn: [f64; 4],
     scale: f64,
+    /// The number of the indoor room that it stands in.
+    room: Option<u32>,
 }
 
 impl Building {
@@ -57,24 +63,37 @@ impl Building {
         let ParsedWmo::Root(root) = parse_wmo(&mut Cursor::new(root))? else {
             bail!("this is one group of a building, not a whole one");
         };
-        let (mut walls, mut wet, mut used) = (vec![], false, HashSet::new());
+        let (mut walls, mut wet, mut used) = (vec![], false, HashMap::new());
+        let (mut rooms, mut all, mut parts) = (vec![], vec![], vec![]);
         for i in 0..root.n_groups {
             let ParsedWmo::Group(g) = parse_wmo(&mut Cursor::new(group(i)?))? else {
                 bail!("group {i} is not a group of a building");
             };
             wet |= g.liquid_header.is_some();
-            used.extend(g.doodad_refs.iter().map(|r| usize::from(*r)));
+            let inside = g.flags & INDOOR != 0;
+            let room = inside.then_some(i);
+            for thing in &g.doodad_refs {
+                let known: &mut Option<u32> = used.entry(usize::from(*thing)).or_default();
+                *known = known.or(room);
+            }
             for (material, corners) in g.material_info.iter().zip(g.vertex_indices.chunks(3)) {
-                if !is_solid(material.flags, material.material_id) {
-                    continue;
-                }
                 let mut triangle = [[0.0; 3]; 3];
                 for (corner, i) in triangle.iter_mut().zip(corners) {
                     let p = g.vertex_positions.get(usize::from(*i));
                     let p = p.context("bad vertex in a building")?;
                     *corner = [p.x, p.y, p.z].map(f64::from);
                 }
-                walls.push(triangle);
+                all.push(triangle);
+                let solid = is_solid(material.flags, material.material_id);
+                parts.push(match (solid, inside) {
+                    (false, _) => Part::Detail,
+                    (true, false) => Part::Solid,
+                    (true, true) => Part::Indoor,
+                });
+                if solid {
+                    walls.push(triangle);
+                    rooms.push(room);
+                }
             }
         }
         let names: HashMap<u32, &String> = root
@@ -86,17 +105,17 @@ impl Building {
         let sets = root.doodad_sets.iter().map(|set| {
             let first = set.start_index as usize;
             // Things that no group lists are never shown.
-            let things = (first..first + set.count as usize)
-                .filter(|i| used.contains(i))
-                .filter_map(|i| {
-                    let d = root.doodad_defs.get(i)?;
-                    Some(Thing {
-                        model: furniture_path(names.get(&d.name_index())?),
-                        at: d.position.map(f64::from),
-                        turn: d.orientation.map(f64::from),
-                        scale: f64::from(d.scale),
-                    })
-                });
+            let things = (first..first + set.count as usize).filter_map(|i| {
+                let room = *used.get(&i)?;
+                let d = root.doodad_defs.get(i)?;
+                Some(Thing {
+                    model: furniture_path(names.get(&d.name_index())?),
+                    at: d.position.map(f64::from),
+                    turn: d.orientation.map(f64::from),
+                    scale: f64::from(d.scale),
+                    room,
+                })
+            });
             let name = set.name.iter().take_while(|b| **b != 0);
             Set {
                 name: name.map(|b| char::from(*b)).collect(),
@@ -107,6 +126,8 @@ impl Building {
             bounds: [root.bounding_box_min, root.bounding_box_max].map(|p| p.map(f64::from)),
             sets: sets.collect(),
             walls,
+            rooms,
+            feet: feet(&all, &parts),
             wet,
         })
     }
@@ -140,14 +161,19 @@ impl Building {
     /// The building with its furniture. Models that are missing are left out,
     /// as the game does.
     pub fn furnish(&self, set: usize, models: &HashMap<String, Model>) -> Model {
-        let mut solid = self.walls.clone();
+        let (mut solid, mut rooms) = (self.walls.clone(), self.rooms.clone());
         for thing in self.furniture(set) {
             let Some(model) = models.get(&thing.model) else {
                 continue;
             };
             solid.extend(model.solid.iter().map(|t| t.map(|p| thing.place(p))));
+            rooms.resize(solid.len(), thing.room);
         }
-        Model::new(self.bounds, solid)
+        let mut model = Model::new(self.bounds, solid);
+        model.walls = self.walls.len();
+        model.rooms = rooms;
+        model.feet = self.feet.clone();
+        model
     }
 
     pub fn is_solid(&self) -> bool {
@@ -170,6 +196,9 @@ impl Thing {
         [0, 1, 2].map(|i| self.at[i] + self.scale * (p[i] + w * t[i] + u[i]))
     }
 }
+
+/// Marks a group of a building as an indoor room.
+const INDOOR: u32 = 0x2000;
 
 /// Whether players collide with a triangle, decided as AzerothCore does: it is
 /// marked as such, or drawn and not just a detail, or has no material.
@@ -269,7 +298,11 @@ pub fn survey(folder: &Path) -> Result<(String, String)> {
         let (mut out, mut failed) = (vec![], vec![]);
         while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
             match client.building(name) {
-                Ok(b) => out.push((name.clone(), Model::new(b.bounds, vec![]))),
+                Ok(b) => {
+                    let mut model = Model::new(b.bounds, vec![]);
+                    model.feet = b.feet;
+                    out.push((name.clone(), model));
+                }
                 Err(e) => failed.push(format!("{name}: {e:#}")),
             }
         }
@@ -446,6 +479,7 @@ fn measure(
             lean: b.lean,
             scale: 1.0,
             building: Some(0),
+            room: None,
         };
         let [lo, hi] = placed.extent();
         let same = |a: Point, b: Point| (0..3).all(|i| (a[i] - b[i]).abs() < 0.2);
@@ -473,6 +507,20 @@ fn measure(
         }
         let corner = crate::ground::corner([east, south]);
         let here = |x: f64, y: f64| ground.at(corner[0] - x, corner[1] - y);
+        // Whether the ground reaches the feet that `feet` finds.
+        for foot in model.feet.iter().filter(|_| !leans) {
+            let world = foot.edges.iter();
+            let world = world.map(|p| placed.to_world(placed.turn(), *p));
+            let gaps: Vec<f64> = world
+                .filter_map(|p| Some(p[2] - here(p[0], p[1])?))
+                .collect();
+            if gaps.len() == foot.edges.len() {
+                count("feet of walls");
+                if median(&gaps) < 0.5 {
+                    count("feet of walls, in the ground");
+                }
+            }
+        }
         if let Some(z) = here(b.at[0], b.at[1]) {
             // The corners of the box and the middles of its sides.
             let [low, high] = model.bounds;
@@ -590,6 +638,7 @@ mod tests {
             at: [10.0, 0.0, 1.0],
             turn,
             scale: 2.0,
+            room: Some(3),
         }
     }
 
@@ -604,6 +653,26 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_in_a_copy_is_turned_as_on_the_map() {
+        use crate::model::Turn;
+        // What the building is turned by, and what the thing in it.
+        for (house, facing) in [
+            (Turn::new(0.0, [0.0; 2]), 0.0),
+            (Turn::new(180.0, [0.0; 2]), 0.0),
+            (Turn::new(33.0, [0.0; 2]), 250.0),
+            (Turn::new(200.0, [12.0, -25.0]), 90.0),
+            (Turn::new(10.0, [80.0, 170.0]), -20.0),
+        ] {
+            let upright = Turn::new(facing, [0.0; 2]);
+            let mut piece = thing(house.to(&upright));
+            (piece.at, piece.scale) = ([0.0; 3], 1.0);
+            let p = [1.0, 2.0, 3.0];
+            let (a, b) = (house.apply(piece.place(p)), upright.apply(p));
+            assert!((0..3).all(|i| (a[i] - b[i]).abs() < 1e-9), "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
     fn a_set_comes_on_top_of_the_basic_one() {
         let set = |name: &str, count: usize| Set {
             name: name.into(),
@@ -612,6 +681,8 @@ mod tests {
         let house = Building {
             bounds: [[0.0; 3]; 2],
             walls: vec![[[0.0; 3]; 3]],
+            rooms: vec![None],
+            feet: vec![],
             sets: vec![set("Set_$DefaultGlobal", 2), set("Set_A", 3)],
             wet: false,
         };
@@ -622,7 +693,10 @@ mod tests {
         assert_eq!(house.furniture(1).count(), 5);
         let chair = Model::new([[0.0; 3]; 2], vec![[[0.0; 3]; 3]]);
         let models = [("world/chair.m2".to_string(), chair)].into();
-        assert_eq!(house.furnish(1, &models).solid.len(), 6);
+        let full = house.furnish(1, &models);
+        assert_eq!(full.solid.len(), 6);
+        let there = Some(3);
+        assert_eq!(full.rooms, [None, there, there, there, there, there]);
         assert_eq!(house.furnish(1, &HashMap::new()).solid.len(), 1);
     }
 

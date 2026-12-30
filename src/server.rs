@@ -56,6 +56,13 @@ level, which inside a building is its ground floor, or [x, y, z] for the floor n
 inspect lists the floors at a point, and the summary of a map says how much of each building can be \
 reached.
 
+An object or building can stand on a building's floor instead of the ground: a barrel in a tower, or \
+a hut in a giant tree. Objects can also stand in indoor rooms: build_map then writes a copy of the building with them \
+in it. A building can't stand in an indoor room of another; a warning says so. Give it `on`, the id of the building, and `height`, the height of the floor \
+above that building's origin, which inspect shows beside each floor. What stands on a building moves \
+and turns with it, and has to go before it can be removed, or in the same call. A warning says \
+when an object stands partly in a wall.
+
 Every change is kept as a revision, and calls in a row with the same label become one. So use one \
 label for everything that belongs together, and a new one for the next thing. list_revisions, \
 compare and restore show and undo changes.
@@ -426,7 +433,8 @@ impl Server {
 
     #[tool(
         description = "Change some fields of one feature, or of one thing in a scatter. It keeps \
-                       its id and its place in the order. Shows it before and after."
+                       its id and its place in the order. Moving or turning a building takes \
+                       along what stands on it. Shows it before and after."
     )]
     fn change_feature(&self, Parameters(p): Parameters<ChangeFeature>) -> Reply {
         if p.id.contains('/') {
@@ -451,11 +459,15 @@ impl Server {
         }
         self.edit(&p.map, &p.label, |spec| {
             let before = spec.features.get(&p.id).cloned();
-            spec.change(&p.id, p.set)?;
+            let moved = spec.change(&p.id, p.set)?;
             let before = serde_json::to_string(&before)?;
             let after = serde_json::to_string(&spec.features[&p.id])?;
+            let along = match &moved[..] {
+                [] => String::new(),
+                ids => format!("\nmoved with it: {}", ids.join(", ")),
+            };
             Ok(format!(
-                "Changed {}.\nbefore: {before}\nafter: {after}",
+                "Changed {}.\nbefore: {before}\nafter: {after}{along}",
                 p.id
             ))
         })
@@ -463,7 +475,7 @@ impl Server {
 
     #[tool(
         description = "Remove features, or single things from a scatter. Either all are removed \
-                       or none."
+                       or none. A building can only go together with what stands on it."
     )]
     fn remove_features(&self, Parameters(p): Parameters<RemoveFeatures>) -> Reply {
         self.run(|project| {
@@ -486,6 +498,18 @@ impl Server {
                 };
                 spec.remove(id)?;
                 write!(out, "\n{id}: {gone}")?;
+            }
+            for id in &p.ids {
+                let left = spec.standing_on(id);
+                ensure!(
+                    left.is_empty(),
+                    "{id} can't be removed while {} on it; remove that in the same call, or move \
+                     it elsewhere first",
+                    match &left[..] {
+                        [one] => format!("{one} stands"),
+                        more => format!("{} stand", more.join(", ")),
+                    }
+                );
             }
             let revision = project.save(&p.map, &spec, &p.label)?;
             let summary = project.world(&spec)?.summary();
@@ -726,6 +750,11 @@ fn point_report(world: &World, point: Point) -> String {
     let near = world.objects_near(x, y, 20.0);
     for (o, d) in near.iter().take(5) {
         out += &format!("\n  {:.1} yd from {} ({})", d, o.id, o.path);
+        // It may be on another floor than the point.
+        let on = world.spec.features.get(&o.id).and_then(Feature::on);
+        if let Some((on, _)) = on {
+            out += &format!(", on {on} at {:.1} yd", o.at[2]);
+        }
     }
     if near.len() > 5 {
         out += &format!("\n  and {} more within 20 yd", near.len() - 5);
@@ -773,7 +802,14 @@ fn floors_report(world: &World, point: Point, floors: &[Floor]) -> String {
     }
     for floor in floors {
         out += &match floor.owner {
-            Some(i) => format!("\n  floor of {} at {:.2} yd", world.objects[i].id, floor.z),
+            Some(i) => {
+                let o = &world.objects[i];
+                let mut line = format!("\n  floor of {} at {:.2} yd", o.id, floor.z);
+                if o.building.is_some() {
+                    line += &format!(" (height {:.2})", floor.z - o.at[2]);
+                }
+                line
+            }
             None => format!("\n  ground level at {:.2} yd", floor.z),
         };
         if floor.roofed {

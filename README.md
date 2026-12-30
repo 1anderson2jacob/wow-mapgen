@@ -4,11 +4,12 @@ Generates World of Warcraft 3.3.5a maps from code, with the aim of letting an AI
 
 A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, water, ground textures, objects, buildings and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
 
-There are three maps so far, all made over MCP and tried in the 3.3.5a client on an AzerothCore server:
+There are four maps so far, all made over MCP. All were tried in the 3.3.5a client on an AzerothCore server:
 
 - `maps/MapgenTest.json`: a one-tile test map with a forest and a ridge.
 - `maps/Volcano.json`: nine tiles, with a volcano in a swamp, wetlands around that, and forest around it all.
 - `maps/MapgenHouses.json`: a one-tile test map with buildings.
+- `maps/MapgenTrees.json`: a one-tile test map with furniture upstairs in an abbey, and huts on a giant tree.
 
 Cellars, mines and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
 
@@ -83,11 +84,18 @@ Each thing in it has its own id, such as `scatter-10/8849.8409`, which `inspect`
 A `building` places a whole WMO: a house, tower, castle or ruin. `find_assets` with kind `building` lists all 1,985, with their size and furniture sets.
 
 - **Height:** a building's origin can be at its floor, under its foundation or halfway up. So each one stands as far above the ground as Blizzard usually has it, from the table in `src/buildings.tsv`, and `raise` counts from there. `find_assets` says when that height is uncertain, or a guess because no stock map uses the building.
-- **Ground:** a building needs level ground, so put a `level` under it. If one side hangs in the air or the ground comes through the floor, a warning says which `level` would fit.
+- **Ground:** a building needs level ground, so put a `level` under it. If one side hangs in the air or the ground comes through the floor, a warning says which `level` would fit. Some buildings need higher ground in places, such as a tree whose trunks stand at different heights. The tool sees that from walls that are open at the bottom, and a warning says where.
 - **Furniture:** what is always there, plus one of the building's furniture sets if you name it.
 - **Leaning:** `lean_front` and `lean_right`, for ruins and wrecks. Buildings can't be scaled.
 - **Indoors:** routes lead through doorways and up stairs. `inspect` lists every floor at a point, `view_map` can show one level, and a map's summary says how much of each building players can reach. Steps up to 0.9 yards count as walkable.
-- **Not yet:** nothing can be placed on a building's floor, and cellars and mines need holes in the ground.
+- **Things on floors:** an object or another building can stand on a building instead of on the ground, such as a barrel upstairs or a hut in a giant tree. `on` is the id of that building, and `height` picks the floor: the one nearest that many yards above the building's origin. `inspect` shows the number for each floor. A building stands as high above a floor as it would above the ground.
+  - What stands on a building moves and turns with it, in the same revision.
+  - A building can only be removed together with what stands on it.
+  - If there is no floor within 2 yards of that height, the thing hangs in the air and a warning says so. That happens when a building is moved in the file itself, because its things then stay behind.
+  - The game doesn't show models of the map in a building's indoor rooms, which most large buildings have. So `build_map` writes a copy of the building with those things as its own furniture, and places that instead. The copies are in `World/wmo/mapgen` in the patch. One is as large as the original: 1.1 MB for the abbey.
+  - A building can't stand in an indoor room of another. A warning says so.
+- **Objects in walls:** a warning says when an object stands more than half a yard in a building's wall, or by more than 30% of its size. If moving it straight out is enough, it says to where. Things inside other furniture get no warning, because Blizzard often places chairs and crates like that.
+- **Not yet:** cellars and mines need holes in the ground.
 
 This makes the table again, in about a minute. It also places every building of Blizzard's maps again and reports how many boxes and chunk lists come out the same:
 
@@ -117,7 +125,7 @@ No grass grows where a building's floor is near the ground, because it would sho
 target/release/wow-mapgen build "<client folder>" . MapgenTest
 ```
 
-Each build replaces that whole folder. The client patch is `patch-enUS-4.MPQ` in there, which belongs in the client's `Data/enUS` folder. A patch holds one map, so installing another one replaces it.
+Each build replaces that whole folder. The client patch is `patch-4.MPQ` in there, which belongs in the client's `Data` folder. Older builds had a `patch-enUS-4.MPQ` for `Data/enUS` instead: remove that one. A patch holds one map, so installing another one replaces it.
 
 The rest of the folder holds the same files unpacked, laid out as a Noggit project folder. Noggit has to load it from a Windows drive, because it mixes upper and lower case in file names and WSL paths are case-sensitive.
 

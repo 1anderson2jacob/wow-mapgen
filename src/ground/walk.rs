@@ -16,7 +16,7 @@ use std::{
 pub type Spot = usize;
 
 /// How far from a floor a given height may be, in yards.
-const REACH: f64 = 2.0;
+pub const REACH: f64 = 2.0;
 /// The ground floor of a building is at most this far above the ground.
 const GROUND_FLOOR: f64 = 5.0;
 

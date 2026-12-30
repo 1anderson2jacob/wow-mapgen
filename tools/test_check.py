@@ -256,6 +256,55 @@ BUILDING_FAULTS = [buildings_not_listed, building_count, building_not_there, bui
                    building_differs]
 WATER_FAULTS = [water_format, water_past_chunk, water_on_dry_land, water_gap, water_depth,
                 ocean_not_at_zero, fishing_on_land, water_not_found]
+
+
+def group(d, name):
+    """Where one part of a building's group starts."""
+    return d.index(name[::-1]) + 8
+
+
+def piece_not_listed(d):
+    at = group(d, b"MODR")
+    put(d, at + get(d, at - 4) - 2, 0, "H")
+
+
+def piece_not_there(d):
+    put(d, group(d, b"MODR"), 9999, "H")
+
+
+def group_flags(d):
+    d[group(d, b"MOGP") + 9] ^= 8
+
+
+def group_cut_short(d):
+    del d[-100:]
+
+
+def furniture_count(d):
+    put(d, group(d, b"MOHD") + 20, 1)
+
+
+def furniture_name(d):
+    put(d, group(d, b"MODD") + 40, 1)
+
+
+def furniture_far_away(d):
+    at = group(d, b"MODD")
+    put(d, at + get(d, at - 4) - 40 + 4, 5000, "f")
+
+
+def furniture_turn(d):
+    at = group(d, b"MODD")
+    put(d, at + get(d, at - 4) - 40 + 16, 5, "f")
+
+
+def furniture_set(d):
+    at = group(d, b"MODS")
+    put(d, at + get(d, at - 4) - 32 + 24, 9999)
+
+
+ROOT_FAULTS = [furniture_count, furniture_name, furniture_far_away, furniture_turn, furniture_set]
+GROUP_FAULTS = [piece_not_listed, piece_not_there, group_flags, group_cut_short]
 FAULTS = [
     (ADT, [height_seam, normals_byte_order, objects_not_listed, bad_offset, missing_texture,
            forward_slash, chunk_position, grass_of_wrong_layer, grass_of_missing_layer, cut_short]),
@@ -266,7 +315,7 @@ FAULTS = [
 
 
 def try_fault(source, name, file, fault):
-    if not file.startswith("DB"):
+    if not file.startswith(("DB", "World/")):
         file = f"World/Maps/{name}/{name}{file}"
     with tempfile.TemporaryDirectory() as folder:
         work = os.path.join(folder, "map")
@@ -301,6 +350,24 @@ def main():
         faults.append((ADT, BUILDING_FAULTS))
     else:
         print("no building reaches into the next tile, so no building faults are planted")
+    folder = os.path.join(source, "World", "wmo", "mapgen")
+    copies = sorted(f for f in os.listdir(folder)) if os.path.isdir(folder) else []
+    # The group with the new pieces is the only one that a copy changes, so the
+    # last piece is in the one that lists the most.
+    if copies:
+        root = next(f for f in copies if f[-8] != "_")
+        lists = {}
+        for f in copies:
+            if f.startswith(root[:-4] + "_"):
+                with open(os.path.join(folder, f), "rb") as file:
+                    g = file.read()
+                if b"RDOM" in g:
+                    at = group(g, b"MODR")
+                    lists[f] = max(struct.unpack_from(f"<{get(g, at - 4) // 2}H", g, at))
+        faults.append(("World/wmo/mapgen/" + root, ROOT_FAULTS))
+        faults.append(("World/wmo/mapgen/" + max(lists, key=lists.get), GROUP_FAULTS))
+    else:
+        print("no copy of a building, so no furniture faults are planted")
     jobs = [(source, name, file, fault) for file, some in faults for fault in some]
     with ThreadPoolExecutor(6) as pool:
         results = list(pool.map(lambda job: try_fault(*job), jobs))

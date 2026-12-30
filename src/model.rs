@@ -1,7 +1,10 @@
 //! Reads what the map needs to know about a model: how big it is and which
 //! parts are solid.
 
-use crate::ground::{HEAD, clip};
+use crate::{
+    feet::Foot,
+    ground::{HEAD, WALKABLE, clip},
+};
 use anyhow::{Context, Result, ensure};
 
 pub type Point = [f64; 3];
@@ -11,6 +14,12 @@ pub struct Model {
     pub bounds: [Point; 2],
     /// Triangles that players collide with. Empty for grass and the like.
     pub solid: Vec<[Point; 3]>,
+    /// For a building, how many of those are its own. The rest is furniture.
+    pub walls: usize,
+    /// For a building, the number of the indoor room that each of those is in.
+    pub rooms: Vec<Option<u32>>,
+    /// For a building, the walls that are open at the bottom.
+    pub feet: Vec<Foot>,
     /// Lowest and highest corner, front and left, of the solid parts from the
     /// ground up to a player's height. None if there are none.
     foot: Option<[[f64; 2]; 2]>,
@@ -39,6 +48,9 @@ impl Model {
         Self {
             bounds,
             solid,
+            walls: 0,
+            rooms: vec![],
+            feet: vec![],
             foot,
             depth,
         }
@@ -114,6 +126,18 @@ pub struct Placed<'a> {
     pub scale: f64,
     /// The number of its furniture set, if it is a building.
     pub building: Option<u16>,
+    /// The number of the indoor room that it stands in, if it stands in one.
+    pub room: Option<u32>,
+}
+
+/// A solid part of a model that isn't too steep to walk on, at some point.
+#[derive(Clone, Copy, Debug)]
+pub struct Surface {
+    pub z: f64,
+    /// In degrees.
+    pub slope: f64,
+    /// The number of the building's indoor room that it is in.
+    pub room: Option<u32>,
 }
 
 /// Turns a point around the origin. One row for each world axis.
@@ -121,6 +145,51 @@ pub struct Placed<'a> {
 pub struct Turn([Point; 3]);
 
 impl Turn {
+    /// Leans to the right, then to the front, and then faces its way. This
+    /// reproduces the boxes in Blizzard's files.
+    pub fn new(facing: f64, lean: [f64; 2]) -> Self {
+        let (sin, cos) = facing.to_radians().sin_cos();
+        let (sf, cf) = lean[0].to_radians().sin_cos();
+        let (sr, cr) = lean[1].to_radians().sin_cos();
+        Self([
+            [cos * cf, cos * sf * sr - sin * cr, cos * sf * cr + sin * sr],
+            [sin * cf, sin * sf * sr + cos * cr, sin * sf * cr - cos * sr],
+            [-sf, cf * sr, cf * cr],
+        ])
+    }
+
+    /// How something is turned, as seen from this: turning by the result and
+    /// then by this is the same as turning by `other`. A quaternion, x, y, z, w.
+    pub fn to(&self, other: &Self) -> [f64; 4] {
+        let m: [Point; 3] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| (0..3).map(|k| self.0[k][i] * other.0[k][j]).sum())
+        });
+        // The largest of the four comes from the diagonal, the rest from it.
+        let squares = [
+            1.0 + m[0][0] - m[1][1] - m[2][2],
+            1.0 - m[0][0] + m[1][1] - m[2][2],
+            1.0 - m[0][0] - m[1][1] + m[2][2],
+            1.0 + m[0][0] + m[1][1] + m[2][2],
+        ];
+        let (x, y, z) = (m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]);
+        let (xy, xz, yz) = (m[0][1] + m[1][0], m[0][2] + m[2][0], m[1][2] + m[2][1]);
+        let rows = [
+            [squares[0], xy, xz, x],
+            [xy, squares[1], yz, y],
+            [xz, yz, squares[2], z],
+            [x, y, z, squares[3]],
+        ];
+        let best = (0..4).max_by(|a, b| squares[*a].total_cmp(&squares[*b]));
+        let row = rows[best.expect("there are four")];
+        let length = row.iter().map(|v| v * v).sum::<f64>().sqrt();
+        row.map(|v| v / length)
+    }
+
+    /// The opposite of `apply`.
+    pub fn undo(&self, p: Point) -> Point {
+        [0, 1, 2].map(|i| (0..3).map(|row| self.0[row][i] * p[row]).sum())
+    }
+
     pub fn apply(&self, p: Point) -> Point {
         self.0
             .map(|row| row[0] * p[0] + row[1] * p[1] + row[2] * p[2])
@@ -128,6 +197,12 @@ impl Turn {
 }
 
 impl Placed<'_> {
+    /// Whether it goes into a copy of the building it stands in, because the
+    /// game wouldn't show it there on the map. A building can't.
+    pub fn is_in_copy(&self) -> bool {
+        self.room.is_some() && self.building.is_none()
+    }
+
     /// Yards from a point to the solid parts near the ground, seen from above
     /// and taken as a box. None if nothing is solid.
     pub fn distance(&self, x: f64, y: f64) -> Option<f64> {
@@ -149,17 +224,41 @@ impl Placed<'_> {
         beyond(front, 0).hypot(beyond(left, 1)) * self.scale
     }
 
-    /// How the model is turned: it leans to the right, then to the front, and
-    /// then faces its way. This reproduces the boxes in Blizzard's files.
     pub fn turn(&self) -> Turn {
-        let (sin, cos) = self.facing.to_radians().sin_cos();
-        let (sf, cf) = self.lean[0].to_radians().sin_cos();
-        let (sr, cr) = self.lean[1].to_radians().sin_cos();
-        Turn([
-            [cos * cf, cos * sf * sr - sin * cr, cos * sf * cr + sin * sr],
-            [sin * cf, sin * sf * sr + cos * cr, sin * sf * cr - cos * sr],
-            [-sf, cf * sr, cf * cr],
-        ])
+        Turn::new(self.facing, self.lean)
+    }
+
+    /// The surfaces above each other at a point, from the lowest. Tables and
+    /// foundations count, whether or not there is room to stand.
+    pub fn floors(&self, x: f64, y: f64) -> Vec<Surface> {
+        let mut out = vec![];
+        for (i, [a, b, c]) in self.solid().enumerate() {
+            let (u, v) = (
+                [0, 1, 2].map(|i| b[i] - a[i]),
+                [0, 1, 2].map(|i| c[i] - a[i]),
+            );
+            let up = u[0] * v[1] - u[1] * v[0];
+            if up < 1e-9 {
+                continue;
+            }
+            let (dx, dy) = (x - a[0], y - a[1]);
+            let (s, t) = ((dx * v[1] - dy * v[0]) / up, (dy * u[0] - dx * u[1]) / up);
+            // A bit more, so that no point falls between two triangles.
+            if s.min(t).min(1.0 - s - t) < -1e-6 {
+                continue;
+            }
+            let aside = (u[1] * v[2] - u[2] * v[1]).hypot(u[2] * v[0] - u[0] * v[2]);
+            let slope = aside.atan2(up).to_degrees();
+            if slope < WALKABLE {
+                out.push(Surface {
+                    z: a[2] + s * u[2] + t * v[2],
+                    slope,
+                    room: self.model.rooms.get(i).copied().flatten(),
+                });
+            }
+        }
+        out.sort_by(|a, b| a.z.total_cmp(&b.z));
+        out
     }
 
     /// Every solid triangle in world coordinates.
@@ -170,7 +269,7 @@ impl Placed<'_> {
     }
 
     /// From the model's own axes to world coordinates.
-    fn to_world(&self, turn: Turn, p: Point) -> Point {
+    pub fn to_world(&self, turn: Turn, p: Point) -> Point {
         let p = turn.apply(p);
         [0, 1, 2].map(|i| self.at[i] + self.scale * p[i])
     }
@@ -244,6 +343,7 @@ mod tests {
             lean: [0.0; 2],
             scale: 2.0,
             building: None,
+            room: None,
         };
         assert_eq!(placed.extent(), [[100.0, 198.0, 0.0], [120.0, 202.0, 10.0]]);
         placed.facing = 90.0; // west, so y grows
@@ -267,6 +367,7 @@ mod tests {
             lean: [0.0; 2],
             scale: 2.0,
             building: None,
+            room: None,
         };
         assert_eq!(model.radius(), 10.0);
         let distance = |x, y| placed.distance(x, y).unwrap();
@@ -288,6 +389,7 @@ mod tests {
             lean: [30.0, 0.0],
             scale: 1.0,
             building: Some(0),
+            room: None,
         };
         // The front faces west and goes down.
         let front = placed.turn().apply([10.0, 0.0, 0.0]);
@@ -296,6 +398,48 @@ mod tests {
         // The left side is south, and goes up.
         let left = placed.turn().apply([0.0, 4.0, 0.0]);
         assert!((left[0] + 3.46).abs() < 0.01 && (left[2] - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn floors_are_what_can_be_stood_on() {
+        let plate = |z: f64, rise: f64| {
+            let (a, b) = ([-9.0, -9.0, z], [9.0, -9.0, z + rise]);
+            let (c, d) = ([9.0, 9.0, z + rise], [-9.0, 9.0, z]);
+            [[a, b, c], [a, c, d]]
+        };
+        // A floor, its underside, a steep roof, and a floor that rises to the front.
+        let under = plate(1.0, 0.0).map(|[a, b, c]| [a, c, b]);
+        let solid = [plate(9.0, 9.0), plate(2.0, 0.0), under, plate(20.0, 36.0)].concat();
+        let model = Model::new([[-9.0, -9.0, 1.0], [9.0, 9.0, 56.0]], solid);
+        let placed = Placed {
+            id: "building-1".into(),
+            unique: 1,
+            path: "",
+            model: &model,
+            at: [100.0, 200.0, 50.0],
+            facing: 90.0,
+            lean: [0.0; 2],
+            scale: 1.0,
+            building: Some(0),
+            room: None,
+        };
+        // The front is west, where y grows. The point is on both triangles' edge
+        // at first.
+        for (x, y, rise) in [(100.0, 200.0, 0.0), (101.0, 204.0, 2.0)] {
+            let mut floors = placed.floors(x, y);
+            // On the edge, both triangles count.
+            floors.dedup_by(|a, b| (a.z - b.z).abs() < 1e-9);
+            let want = [(52.0, 0.0), (63.5 + rise, 26.565)];
+            assert_eq!(floors.len(), 2, "{floors:?}");
+            for (floor, want) in floors.iter().zip(want) {
+                assert!((floor.z - want.0).abs() < 1e-6, "{floors:?}");
+                assert!((floor.slope - want.1).abs() < 0.001, "{floors:?}");
+            }
+        }
+        assert!(placed.floors(100.0, 210.0).is_empty());
+        let turn = Turn::new(33.0, [12.0, -25.0]);
+        let there = turn.undo(turn.apply([1.0, 2.0, 3.0]));
+        assert!((0..3).all(|i| (there[i] - [1.0, 2.0, 3.0][i]).abs() < 1e-9));
     }
 
     #[test]
@@ -311,6 +455,7 @@ mod tests {
             lean: [0.0; 2],
             scale: 1.0,
             building: Some(0),
+            room: None,
         };
         assert!(wall.touches([20.0, 20.0], [30.0, 30.0]));
         assert!(!wall.touches([20.0, -30.0], [30.0, -20.0]));

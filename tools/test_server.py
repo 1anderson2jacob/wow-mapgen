@@ -38,6 +38,10 @@ TOWER = BUILDINGS + "guardtower/guardtower.wmo"
 ABBEY = BUILDINGS + "nsabbey/nsabbey.wmo"
 ORC_INN = "world/wmo/kalimdor/buildings/orcinn/orcinn.wmo"
 SHIP = "world/wmo/dungeon/md_shipwreck/shipwreck_d.wmo"
+TREE = "world/wmo/dungeon/terokkar_trees/terokkar_tree_micro.wmo"
+HUT = "world/wmo/outland/arokkoabuildings/arakkoahut.wmo"
+SHELF = "world/generic/human/passive doodads/bookshelves/abbeyshelf01_unselectable.m2"
+BARREL = "world/generic/passivedoodads/barrel/barrel01.m2"
 HEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "buildings.tsv")
 ROAD = [[-60, 500], [-120, 260], [-400, -300]]
 
@@ -153,11 +157,14 @@ def features(rng):
         {"kind": "scatter", "models": [{"model": BUSH}], "density": 15, "spacing": 2},
         # The first two reach into other tiles.
         {"kind": "building", "model": INN, "at": [-300, 5], "facing": 200, "furniture": "Set_A"},
-        {"kind": "building", "model": FARM, "at": [-530, 100], "facing": 33, "raise": 1.5},
+        {"kind": "building", "model": FARM, "at": [-530, 100], "facing": 33, "raise": 1.5, "furniture": "Set_D"},
         {"kind": "building", "model": TOWER, "at": [-450, 330], "facing": 290},
         {"kind": "building", "model": SHIP, "at": [-900, 60], "facing": 70, "lean_front": 12,
          "lean_right": -25},
     ]
+    # Goes into a copy of the farm. The farm's second set is chosen as well.
+    out.append({"kind": "object", "model": BUSH, "at": [-531, 101], "on": f"building-{len(out) - 2}",
+                "height": 4.5})
     return out
 
 
@@ -188,18 +195,23 @@ def water():
 class Files:
     """The built tiles, decoded."""
 
-    def __init__(self, root):
+    def __init__(self, root, name=MAP, tiles=TILES):
         # Heights, texture layers and object ids of each chunk, and the placed
         # models by their id, with the position in world coordinates.
         self.heights, self.layers, self.lists, self.models = {}, {}, {}, {}
         self.water, self.buildings, self.building_lists = {}, {}, {}
+        # Furniture that was added to copies of buildings, by the building's id:
+        # model, position, facing and scale, as for the models.
+        self.root, self.pieces, self.copies = root, {}, {}
+        with open(os.path.join(root, "..", "..", "maps", name + ".json")) as f:
+            self.features = {int(k.split("-")[1]): v for k, v in json.load(f)["features"].items()}
         # Rows and columns of a chunk's 8x8 squares where grass is turned off.
         self.bare = {}
-        for tile in TILES:
-            self.read(root, *tile)
+        for tile in tiles:
+            self.read(root, name, *tile)
 
-    def read(self, root, tx, ty):
-        d = check.read(root, "World", "Maps", MAP, f"{MAP}_{tx}_{ty}.adt")
+    def read(self, root, name, tx, ty):
+        d = check.read(root, "World", "Maps", name, f"{name}_{tx}_{ty}.adt")
         c = check.chunks(d, "ADT")
         textures = check.strings(d, c["MTEX"])
         names = check.unpack(f"{c['MMID'][1] // 4}I", d, c["MMID"][0])
@@ -219,6 +231,10 @@ class Files:
             self.buildings[p[1]] = {
                 "path": path, "at": (MIDDLE - p[4], MIDDLE - p[2], p[3]), "facing": p[6] - 180,
                 "lean": (p[5], p[7]), "box": p[8:14], "set": p[15]}
+            if path.startswith("world/wmo/mapgen/"):
+                self.copies[p[1]] = path
+                self.pieces[p[1]] = self.read_pieces(self.buildings[p[1]])
+                self.buildings[p[1]]["path"] = self.features[p[1]]["model"]
         for (ix, iy), found in check.read_water(d, c, "ADT").items():
             self.water[tx, ty, ix, iy] = found
         for i in range(256):
@@ -239,6 +255,27 @@ class Files:
                 (textures[t].replace("\\", "/"),
                  d[chunk + alpha + 8 + at:chunk + alpha + 8 + at + 2048] if k else None)
                 for k, (t, _, at, _) in enumerate(found)]
+
+    def read_pieces(self, building):
+        d = check.read(self.root, "World", *building["path"].split("/")[1:])
+        c = check.chunks(d, building["path"])
+        start, count = check.unpack("II", d, c["MODS"][0] + 32 * building["set"] + 20)
+        out = []
+        for i in range(start, start + count):
+            name, *numbers = check.unpack("I8f", d, c["MODD"][0] + 40 * i)
+            (x, y, z, w), scale = numbers[3:7], numbers[7]
+            at = c["MODN"][0] + name
+            path = d[at:d.index(b"\0", at)].decode().replace("\\", "/").lower()[:-4] + ".m2"
+            # Where its front and its top point.
+            front = 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)
+            top = 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)
+            ends = [turned(building, v) for v in ((0, 0, 0), front, top)]
+            front, top = ([q - p for p, q in zip(ends[0], e)] for e in ends[1:])
+            facing = math.degrees(math.atan2(front[1], front[0]))
+            if top[2] < 0.9999:
+                facing = math.nan  # it isn't upright
+            out.append((path, *turned(building, numbers[:3]), facing, scale))
+        return out
 
     @staticmethod
     def locate(x, y):
@@ -686,7 +723,8 @@ def test_floors(servers, client, binary):
         for _ in range(120):
             p = turned(b, (rng.uniform(box[0], box[3]), rng.uniform(box[1], box[4]), 0))
             points.append([round(p[0], 2), round(p[1], 2)])
-    line = re.compile(r"(?:floor of (\S+)|ground level) at (\S+) yd(?:, under a roof)?: (.*)")
+    line = re.compile(r"(?:floor of (\S+)|ground level) at (\S+) yd(?: \(height \S+\))?"
+                      r"(?:, under a roof)?: (.*)")
     texts = servers.inspect(points, "Floors")
     listed = [[(m[1], float(m[2]), m[3]) for m in line.finditer(t)] for t in texts]
     # Away from the walls there is only the ground, which gets no list.
@@ -726,6 +764,369 @@ def test_floors(servers, client, binary):
             faults.append((goal, fault))
     expect(not faults and high > 10,
            f"60 routes into buildings can be walked, {high} of them upstairs; faults: {faults[:4]}")
+
+
+def thing(files, uid):
+    """Path, position, facing and scale of a feature: as a model of the map, or
+    as furniture in the copy of the building it stands on. None if it is in
+    neither, or in both."""
+    f = files.features[uid]
+    found = [files.models[uid]] if uid in files.models else []
+    on = int(f["on"].split("-")[1])
+    wanted = files.buildings[on]["at"][2] + f["height"] + f.get("raise", 0)
+    # There may be another on the floor above.
+    near = [p for p in files.pieces.get(on, []) if p[0] == f["model"]
+            and math.dist(p[1:3], f["at"]) < 0.02 and abs(p[3] - wanted) < 2.01]
+    found += sorted(near, key=lambda p: abs(p[3] - wanted))[:1]
+    return found[0] if len(found) == 1 else None
+
+
+def compare_copy(files, uid, root, groups):
+    """What is wrong with a copy of a building, next to the original's files."""
+    folders, wrong = files.copies[uid].split("/")[1:], []
+    new = check.read(files.root, "World", *folders)
+    old, a, b = root, check.chunks(root, "original"), check.chunks(new, "copy")
+    if list(a) != list(b):
+        wrong.append("other parts")
+    for part, (at, size) in a.items():
+        start, length = b[part]
+        one, two = bytearray(old[at:at + size]), bytearray(new[start:start + length])
+        if part == "MOHD":
+            one[16:28] = two[16:28]  # the counts, which check.py looks at
+        if part == "MODS" and files.buildings[uid]["set"] == 0:
+            one[20:28] = two[20:28]  # where the basic set is, which the end of this looks at
+        if part not in ("MODS", "MODN", "MODD") and size != length or one != two[:size]:
+            wrong.append(part)
+    added = b["MODD"][1] // 40 - a["MODD"][1] // 40
+    for i, g in enumerate(groups):
+        copy = check.read(files.root, "World", *folders[:-1], f"{folders[-1][:-4]}_{i:03}.wmo")
+        if g == copy:
+            continue
+        one, two = parts(g), parts(copy)
+        for part in one.keys() | two.keys():
+            (at, size), (start, length) = one.get(part, (0, 0)), two.get(part, (0, 0))
+            if part == "MODR" and size < length <= size + 2 * added:
+                length = size
+            if g[at:at + size] != copy[start:start + length]:
+                wrong.append(f"{part} of group {i}")
+        # The size may change, and the flag that says whether there is furniture.
+        flags = check.unpack("I", g, 28)[0] | 0x800 * ("MODR" in two)
+        if g[:16] != copy[:16] or g[20:28] != copy[20:28] or g[32:88] != copy[32:88] \
+                or flags != check.unpack("I", copy, 28)[0]:
+            wrong.append(f"header of group {i}")
+
+    # The furniture that was chosen is all there again, in the same rooms.
+    def furniture(d, groups, number):
+        c = check.chunks(d, "building")
+        start, count = check.unpack("II", d, c["MODS"][0] + 32 * number + 20)
+        rooms = {}
+        for i, g in enumerate(groups):
+            at, size = parts(g).get("MODR", (0, 0))
+            for piece in check.unpack(f"{size // 2}H", g, at):
+                rooms.setdefault(piece, set()).add(i)
+        first = c["MODD"][0]
+        return [(d[first + 40 * i:first + 40 * i + 40], rooms.get(i)) for i in range(start, start + count)]
+
+    names = [e[:20].split(b"\0")[0].decode().lower() for e in (
+        old[k:k + 32] for k in range(a["MODS"][0], sum(a["MODS"]), 32))]
+    chosen = files.features[uid].get("furniture")
+    before = furniture(old, groups, names.index(chosen.lower()) if chosen else 0)
+    copies = [check.read(files.root, "World", *folders[:-1], f"{folders[-1][:-4]}_{i:03}.wmo")
+              for i in range(len(groups))]
+    if furniture(new, copies, files.buildings[uid]["set"])[:len(before)] != before:
+        wrong.append("the furniture it had")
+    return wrong
+
+
+def unturned(building, p):
+    """The opposite of `turned`, for a building that doesn't lean."""
+    turn, at = math.radians(building["facing"]), building["at"]
+    x, y = p[0] - at[0], p[1] - at[1]
+    return (x * math.cos(turn) + y * math.sin(turn), y * math.cos(turn) - x * math.sin(turn),
+            p[2] - at[2])
+
+
+def is_wall(triangle):
+    """Whether a triangle of an upright building is too steep to stand on."""
+    a, b, c = triangle
+    u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
+    aside = math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2])
+    return math.degrees(math.atan2(aside, abs(u[0] * v[1] - u[1] * v[0]))) >= 50
+
+
+def solid_box(model):
+    """The box around the triangles of a model that players collide with."""
+    count, at = check.unpack("II", model, 0xE0)
+    corners = [check.unpack("3f", model, at + 12 * i) for i in range(count)]
+    return [f(p[k] for p in corners) for f in (min, max) for k in range(3)]
+
+
+def in_walls(walker, box, at, facing, scale):
+    """How far each side of a thing is inside the walls of a building, in small
+    steps from its middle. `walker` should only know the walls."""
+    turn, out = math.radians(facing), {}
+    middle, half = ([(box[k + 3] + s * box[k]) / 2 for k in range(2)] for s in (1, -1))
+    for side, axis, sign in ("front", 0, 1), ("back", 0, -1), ("left side", 1, 1), ("right side", 1, -1):
+        reach, deepest = half[axis] * scale, 0
+        for up in (box[2] + share * (box[5] - box[2]) for share in (0.1, 0.35, 0.65, 0.95)):
+            for across in (-0.8, -0.4, 0, 0.4, 0.8) if up * scale >= 0.3 else ():
+                def spot(way):
+                    p = list(middle)
+                    p[1 - axis] += across * half[1 - axis]
+                    p[axis] += sign * way / scale
+                    return (at[0] + scale * (p[0] * math.cos(turn) - p[1] * math.sin(turn)),
+                            at[1] + scale * (p[0] * math.sin(turn) + p[1] * math.cos(turn)), at[2] + scale * up)
+                steps = round(reach / 0.02)
+                for i in range(steps):
+                    if walker.hits(spot(reach * i / steps), spot(reach * (i + 1) / steps)):
+                        deepest = max(deepest, reach * (1 - i / steps))
+                        break
+        out[side] = deepest
+    return out
+
+
+def compare_walls(warnings, things, walker, box, heights):
+    """Compares the warnings about walls with what `in_walls` finds. `things` has
+    the id, position, facing and scale of each. Follows the advice."""
+    said = {m[1]: (m[2], float(m[3]), m[4]) for w in warnings for m in [re.match(
+        r"WARNING (\S+) is partly in a wall of \S+: its (.+?) goes (\S+) yd into it; (.*)", w)] if m}
+    wrong, moved = [], 0
+    for key, at, facing, scale in things:
+        found = in_walls(walker, box, (*at, heights[key]), facing, scale)
+        limit = min(0.5, max(0.2, 0.3 * scale * min(box[3] - box[0], box[4] - box[1])))
+        deepest = max(found.values())
+        if key not in said:
+            wrong += [key] * (deepest > min(0.5, 0.3 * scale * max(box[3] - box[0], box[4] - box[1])) + 0.05)
+            continue
+        side, yards, advice = said[key]
+        wrong += [key] * (abs(found[side] - yards) > 0.08 or yards < limit - 0.05)
+        free = re.match(r"at \[(\S+), (\S+)\] it would be free", advice)
+        if free:
+            place = float(free[1]), float(free[2])
+            left = max(in_walls(walker, box, (*place, heights[key]), facing, scale).values())
+            wrong += [key + " moved"] * (left > 0.55)
+            moved += 1
+    return len(said), moved, wrong
+
+
+def test_things(server, root, client, binary):
+    """Puts barrels on the floors of an abbey, and huts with barrels in them on
+    a giant tree. Compares where they are in the files with the triangles below
+    them, also after the abbey and the tree are moved and turned."""
+    name, tile, ground, usual = "Things", [31, 32], 20, usual_heights()
+    at = {"map": name, "label": "build"}
+    path = os.path.join(root, "maps", name + ".json")
+    server.ok("create_map", **at, id=904, name=name, tiles=[tile], base_height=ground,
+              base_texture=GROUND + "elwynngrassbase.blp")
+    server.ok("add_features", **at, features=[
+        {"kind": "building", "model": ABBEY, "at": [-430, 430], "facing": 180},
+        {"kind": "building", "model": TREE, "at": [-260, 150]}])
+
+    def heights(points, building):
+        """The heights that inspect gives for the roomy floors at some points."""
+        pattern = rf"floor of {building} at \S+ yd \(height (\S+)\)(?:, under a roof)?: walkable, region 1$"
+        return [(p, float(h)) for p, text in zip(points, server.inspect(points, name))
+                for h in re.findall(pattern, text, re.M)]
+
+    rng = random.Random(7)
+    spots = [[round(rng.uniform(-470, -390), 1), round(rng.uniform(390, 470), 1)] for _ in range(300)]
+    spots = heights(spots, "building-1")
+    spots = rng.sample([s for s in spots if s[1] < 6], 20) + rng.sample([s for s in spots if s[1] > 6], 20)
+    barrel = {"kind": "object", "model": BARREL}
+    huts = [([-260, 269], 45), ([-162, 389], 74)]
+    said = server.ok("add_features", **at, features=[
+        *({**barrel, "at": p, "on": "building-1", "height": h, "facing": 30, "scale": 1.5} for p, h in spots),
+        *({"kind": "building", "model": HUT, "at": p, "on": "building-2", "height": h} for p, h in huts)])
+    first = 3 + len(spots)
+    inside = [heights([p], f"building-{first + i}")[0] for i, (p, _) in enumerate(huts)]
+    said = server.ok("add_features", **at, features=[
+        {**barrel, "at": p, "on": f"building-{first + i}", "height": h, "raise": 0.5}
+        for i, (p, h) in enumerate(inside)])
+    # Some of the barrels are on stairs.
+    # The tree's other trunks hang in the air here, which `test_trunks` is about.
+    warnings = [line for line in said.splitlines() if line.startswith("WARNING")
+                and " has a part that hangs " not in line]
+    stairs = [w for w in warnings if re.match(r"WARNING object-\d+ stands on a \d+ degree slope", w)]
+    stuck = [w for w in warnings if " is partly in a wall of " in w]
+    expect(len(warnings) == len(stairs) + len(stuck) and len(stairs) < 5,
+           f"things on floors get no warning, except {len(stairs)} on stairs and {len(stuck)} in walls")
+    seen = server.ok("inspect", map=name, points=[huts[0][0]])
+    expect(f"0.0 yd from object-{first + 2} ({BARREL}), on building-{first} at" in seen,
+           "inspect says which building a thing is on")
+    x, y = huts[1][0]
+    said = server.ok("find_route", map=name, **{"from": [-50, 50], "to": [x + 3, y, ground + 80]})
+    expect(said.startswith("Yes") and f"on a floor of building-{first + 1}" in said,
+           "a route leads up the tree and into a hut on it")
+
+    roots, groups = read_buildings(client, binary, {ABBEY, TREE, HUT})
+    solid = {p: [t for g in some for t in triangles(g)] for p, some in groups.items()}
+    # Of each group of the abbey: whether it is an indoor room, and its floors.
+    abbey = {"path": ABBEY, "at": (-430, 430, ground + usual[ABBEY]), "facing": 180, "lean": (0, 0)}
+    rooms = [(check.unpack("I", g, 28)[0] & 0x2000, Walker(-math.inf, [abbey], {ABBEY: triangles(g)}))
+             for g in groups[ABBEY]]
+
+    def is_indoors(p, height):
+        floors = [(abs(z - abbey["at"][2] - height), indoors) for indoors, room in rooms
+                  for z, stands in room.surfaces(*p) if stands]
+        return min(floors)[1] > 0
+
+    want = {3 + i for i, spot in enumerate(spots) if is_indoors(*spot)}
+
+    def off(files):
+        """How far each thing is from the floor it should be on."""
+        out = {}
+        parts = {uid: Walker(-math.inf, [b], solid) for uid, b in files.buildings.items()}
+        with open(path) as f:
+            features = json.load(f)["features"]
+        for key, f in features.items():
+            if "on" not in f:
+                continue
+            uid, on = int(key.split("-")[1]), int(f["on"].split("-")[1])
+            x, y, z = files.buildings[uid]["at"] if uid in files.buildings else thing(files, uid)[1:4]
+            floors = [h for h, stands in parts[on].surfaces(x, y) if stands and h > -math.inf]
+            wanted = files.buildings[on]["at"][2] + f["height"]
+            floor = min(floors, key=lambda h: abs(h - wanted), default=math.inf)
+            out[key] = abs(z - floor - f.get("raise", 0) - usual.get(f["model"], 0))
+        return out
+
+    def where(files):
+        """Where each thing is, as seen from the building below it, and its facing."""
+        out = {}
+        with open(path) as f:
+            features = json.load(f)["features"]
+        for key, f in features.items():
+            if "on" in f:
+                uid, below = int(key.split("-")[1]), files.buildings[int(f["on"].split("-")[1])]
+                m = None if uid in files.buildings else thing(files, uid)
+                p, facing = (m[1:4], m[4]) if m else (files.buildings[uid]["at"], files.buildings[uid]["facing"])
+                out[key] = *unturned(below, p), (facing - below["facing"]) % 360
+        return out
+
+    def result():
+        report = server.ok("build_map", map=name)
+        expect(report.count("\nOK") == 2, "both checkers pass with things on floors")
+        return Files(os.path.join(root, "out", name), name, [tile])
+
+    before = result()
+    walker = Walker(-math.inf, [before.buildings[1]], {ABBEY: [t for t in solid[ABBEY] if is_wall(t)]})
+    things = [(f"object-{3 + i}", p, 30, 1.5) for i, (p, _) in enumerate(spots)]
+    # A bookshelf that stands with its end to a wall, where one was in the game.
+    shelf = {"kind": "object", "model": SHELF, "at": [-419, 449], "facing": 180, "on": "building-1", "height": 9.1}
+    said = server.ok("add_features", map=name, label="shelf", features=[shelf])
+    key = re.search(r"Added (\S+)\.", said)[1]
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run([binary, "extract", client, folder, BARREL, SHELF], check=True, stdout=subprocess.DEVNULL)
+        boxes = [solid_box(check.read(folder, m)) for m in (BARREL, SHELF)]
+    heights = {k: thing(before, int(k.split("-")[1]))[3] for k, *_ in things}
+    count, moved, wrong = compare_walls(stuck, things, walker, boxes[0], heights)
+    expect(not wrong, f"{count} of 40 barrels stand in walls, {moved} are told where they fit; wrong: {wrong}")
+    floor = before.buildings[1]["at"][2] + 9.1
+    lines = [w for w in said.splitlines() if key + " is partly" in w]
+    count, moved, wrong = compare_walls(lines, [(key, [-419, 449], 180, 1)], walker, boxes[1], {key: floor})
+    expect((count, moved, wrong) == (1, 1, []) and "its back" in lines[0], f"a shelf in the wall gets a warning: {lines}")
+    place = [float(v) for v in re.search(r"at \[(\S+), (\S+)\] it would", lines[0]).groups()]
+    said = server.ok("change_feature", map=name, label="shelf", id=key, set={"at": place})
+    expect(key + " is partly" not in said, "and none where the warning says that it fits")
+    server.ok("remove_features", map=name, label="shelf", ids=[key])
+    inside = {i for i in range(3, first) if i not in before.models}
+    pieces = [thing(before, i) for i in inside]
+    expect(inside == want and len(want) > 0 and len([p for p in before.pieces[1] if p[5] == 1.5]) == len(want)
+           and None not in pieces and before.buildings[1]["set"] == 0
+           and all(abs(p[4] - 30) < 0.01 and abs(p[5] - 1.5) < 1e-6 for p in pieces),
+           f"the {len(want)} things in the abbey's indoor rooms are in a copy of it, the {len(spots) - len(want)} "
+           "outside are on the map")
+    wrong = compare_copy(before, 1, roots[ABBEY], groups[ABBEY])
+    expect(list(before.copies) == [1] and not wrong, f"the copy is otherwise the same: {wrong}")
+    pictures = check.read(before.root, "textures", "Minimap", "md5translate.trs").decode().lower().splitlines()
+    lists = [{line[len(start):] for line in pictures if line.startswith(start)} for start in (
+        "wmo\\azeroth\\buildings\\nsabbey\\nsabbey_", "wmo\\mapgen\\things-building-1_")]
+    expect(lists[0] == lists[1] and len(lists[0]) > 10, f"the copy has the abbey's {len(lists[0])} minimap pictures")
+    gaps = off(before)
+    # Furniture isn't in the building's own files, so a barrel on it would seem off.
+    wrong = {k: round(v, 2) for k, v in gaps.items() if v > 0.02}
+    expect(len(gaps) == len(spots) + 4 and not wrong,
+           f"{len(gaps)} things stand on their floors, except {wrong}")
+
+    with open(path) as f:
+        old = json.load(f)
+    said = server.ok("change_feature", map=name, label="turn", id="building-1",
+                     set={"at": [-420, 420], "facing": 217})
+    expect(said.count("object-") >= len(spots) and "moved with it: object-3, " in said,
+           "change_feature says what moved along")
+    server.ok("change_feature", map=name, label="turn", id="building-2", set={"at": [-250, 160], "facing": 340})
+    after = result()
+    a, b = where(before), where(after)
+    worst = max(abs(p - q) for k in a for p, q in zip(a[k][:3], b[k][:3]))
+    turns = max(abs((a[k][3] - b[k][3] + 180) % 360 - 180) for k in a)
+    expect(a.keys() == b.keys() and worst < 0.02 and turns < 0.01,
+           f"{len(a)} things moved and turned with their buildings, off by {worst:.3f} yd at most")
+    listed = re.findall(r"^revision (\d+)", server.ok("list_revisions", map=name), re.M)
+    server.ok("restore", map=name, revision=int(listed[1]))
+    with open(path) as f:
+        expect(json.load(f) == old, "one restore puts the buildings and things back")
+
+    said, worked = server.call("remove_features", map=name, label="bad", ids=["building-2"])
+    expect(not worked and f"building-{first}, building-{first + 1} stand on it" in said,
+           "remove_features refuses a building with something on it")
+    server.ok("remove_features", map=name, label="clear", ids=[
+        "building-2", *(f"building-{first + i}" for i in (0, 1)), *(f"object-{first + i}" for i in (2, 3))])
+    for what, change, why in [
+        ("a height without a building", {"on": None}, "go together"),
+        ("a building that isn't there", {"on": "building-99"}, "isn't on the map"),
+        ("an object to stand on", {"on": "object-4"}, "only on a building"),
+    ]:
+        said, worked = server.call("change_feature", map=name, label="bad", id="object-3", set=change)
+        expect(not worked and why in said, f"change_feature refuses {what}")
+
+    # A file edited by hand leaves the things where they were.
+    with open(path) as f:
+        spec = json.load(f)
+    spec["features"]["building-1"]["at"] = [-150, 150]
+    with open(path, "w") as f:
+        json.dump(spec, f)
+    said = server.ok("get_map", map=name)
+    expect(said.count("hangs in the air: building-1 has no floor") == len(spots),
+           "things whose building was moved by hand get a warning")
+
+
+def test_trunks(server, root, client, binary):
+    """A tree with three trunks whose feet are at different heights. Follows the
+    warnings about that, and looks in the files whether the trunks are in the
+    ground all around."""
+    name, tile, ground = "Trunks", [31, 32], 20
+    at = {"map": name, "label": "build"}
+    server.ok("create_map", **at, id=905, name=name, tiles=[tile], base_height=ground,
+              base_texture=GROUND + "elwynngrassbase.blp")
+    said = server.ok("add_features", **at, features=[
+        {"kind": "building", "model": TREE, "at": [-260, 150], "facing": 20}])
+    advice = re.findall(r"WARNING building-1 has a part that hangs (\S+) yd .* points \[\[(\S+), (\S+), (\S+)\]\], "
+                        r"width (\d+) and edge (\d+)", said)
+    # Their feet are 12.61 and 35.75 yards above the origin, apart from some roots, and
+    # the origin is 5.26 above the ground.
+    heights = sorted(float(a[0]) for a in advice)
+    expect(len(heights) == 2 and abs(heights[0] - 17.87) < 0.1 and abs(heights[1] - 41.01) < 0.1 and said.count("WARNING") == 2, f"two trunks hang above level ground: {heights} yd")
+    advice.sort(key=lambda a: -float(a[3]))
+    said = server.ok("add_features", **at, features=[
+        {"kind": "level", "points": [[float(v) for v in a[1:4]]], "width": int(a[4]), "edge": int(a[5])} for a in advice])
+    expect("WARNING" not in said, "the levels that the warnings ask for are enough")
+    server.ok("build_map", map=name)
+    files = Files(os.path.join(root, "out", name), name, [tile])
+    _, groups = read_buildings(client, binary, {TREE})
+    tree, lowest = files.buildings[1], {}
+    for a, b, c in (t for g in groups[TREE] for t in triangles(g)):
+        for p, q in (a, b), (b, c), (c, a):
+            for i in range(8):
+                x, y, z = (u + (v - u) * i / 8 for u, v in zip(p, q))
+                for trunk, (tx, ty), radius in ("second", (100, 121), 24), ("third", (85, 222), 34):
+                    if math.hypot(x - tx, y - ty) < radius:
+                        key = trunk, int(math.degrees(math.atan2(y - ty, x - tx)) % 360 // 20)
+                        lowest[key] = min(lowest.get(key, (math.inf,)), (z, x, y))
+    depths = []
+    for z, x, y in lowest.values():
+        p = turned(tree, (x, y, z))
+        depths.append(files.height(*p[:2]) - p[2])
+    expect(len(depths) == 36 and min(depths) > 0.3,
+           f"both trunks go {min(depths):.1f} to {max(depths):.1f} yd into the ground, in all directions")
 
 
 def road_distance(x, y):
@@ -844,10 +1245,14 @@ def main():
             work += [pool.submit(f, before, client, binary) for f in (compare_lists, compare_buildings)]
             village = pool.submit(test_buildings, Server(binary, client, root))
             floors = pool.submit(test_floors, Servers(4, binary, client, root), client, binary)
+            things = pool.submit(test_things, Server(binary, client, root), root, client, binary)
+            trunks = pool.submit(test_trunks, Server(binary, client, root), root, client, binary)
             for w in work:
                 expect(*w.result())
             village.result()
             floors.result()
+            things.result()
+            trunks.result()
 
         things = {u: m for u, m in before.models.items() if u > len(added)}
         counts = [int(n) for n in re.findall(r"scatter-\d+: (\d+) things", summary)]
