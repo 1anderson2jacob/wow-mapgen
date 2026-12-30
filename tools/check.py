@@ -210,7 +210,10 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         if max(cells) >= n_layers:
             err(f"{label}: chunk {ix},{iy} takes grass from a layer it doesn't have")
         else:
-            grass += sum(effects[v] != 0xFFFFFFFF for v in cells)
+            # A bit per cell, a byte per row, turns it off.
+            off = unpack("8B", d, b + 0x50)
+            grass += sum(effects[v] != 0xFFFFFFFF and not off[j // 8] >> j % 8 & 1
+                         for j, v in enumerate(cells))
             if not big_alpha:
                 maps = [d[p + oa + 8 + s:p + oa + 8 + s + 2048] for s in starts[1:]]
                 for cell, layer in enumerate(cells):

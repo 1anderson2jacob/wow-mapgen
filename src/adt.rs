@@ -67,6 +67,8 @@ struct Layers<'a> {
     alpha: Vec<u8>,
     /// The layer that shows most in each grass cell, two bits per cell.
     grass: [u8; 2 * GRASS_CELLS],
+    /// Cells where nothing grows: a byte per row, a bit per cell from the west.
+    bare: [u8; GRASS_CELLS],
     dropped: Vec<&'a str>,
 }
 
@@ -87,7 +89,10 @@ pub fn build(
         })
         .collect();
     let layers: Vec<Layers> = (0..256)
-        .map(|i| paint(&areas[i], chunk_corner(tile, i)))
+        .map(|i| Layers {
+            bare: bare(ground, chunk_corner(tile, i)),
+            ..paint(&areas[i], chunk_corner(tile, i))
+        })
         .collect();
 
     let mut textures = vec![spec.base_texture.as_str()];
@@ -377,8 +382,18 @@ fn paint<'a>(area: &Terrain<'a>, [north, west]: [f64; 2]) -> Layers<'a> {
         textures: shares.into_iter().map(|(t, _)| t).collect(),
         alpha,
         grass,
+        bare: [0; GRASS_CELLS],
         dropped,
     }
+}
+
+/// The cells of a chunk whose grass would show inside a building.
+fn bare(ground: &Ground, [north, west]: [f64; 2]) -> [u8; GRASS_CELLS] {
+    let middle = |i: usize| (i as f64 + 0.5) * CHUNK / GRASS_CELLS as f64;
+    std::array::from_fn(|row| {
+        let floored = |col: &usize| ground.is_floored(north - middle(row), west - middle(*col));
+        (0..GRASS_CELLS).filter(floored).map(|col| 1 << col).sum()
+    })
 }
 
 /// `textures` are the texture and ground effect of each layer, base first, and
@@ -449,7 +464,7 @@ fn chunk(
             holes_low_res: 0,
             unknown_but_used: 0,
             pred_tex: painted.grass,
-            no_effect_doodad: [0; 8],
+            no_effect_doodad: painted.bare,
             ofs_snd_emitters: 0,
             n_snd_emitters: 0,
             ofs_liquid: 0,

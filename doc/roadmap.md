@@ -23,6 +23,8 @@ An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human 
 - Server core: AzerothCore.
 - Lighting is chosen per map, when making a real map (the user, 29 Dec 2026). Until then maps copy Eastern Kingdoms' light.
 - Buildings come in three steps, 2d to 2f, and the goal is to place any building, not a chosen few (the user, 29 Dec 2026).
+- Points can have a height: `[x, y]` is ground level, `[x, y, z]` the floor nearest `z`. Things on a building name it in `on` and the floor by `height` above its origin, and move with it (the user, 30 Dec 2026).
+- 2e is built in this order: grass, walking indoors, things on floors, bridges (the user, 30 Dec 2026). Grass is **[impl]**.
 - Uneven ground under a building gets a warning; nothing flattens it unasked (the user, 29 Dec 2026). **[impl]**
 - Buildings stand at the height Blizzard usually gives them (the user, 29 Dec 2026). **[impl]**
 - Choices such as the viewer are the user's: ask, don't settle them.
@@ -36,6 +38,7 @@ These took testing to find out, so don't assume otherwise without a new test.
 **Client**
 
 - Players can't walk up slopes steeper than about 50°. On the test ridge, the user stopped where the ground goes from 43–45° to 53° (29 Dec 2026).
+- Players can walk up steps of at least 0.9 yards: the user walked all over the ground floor of the orc inn, whose floor is about that far above the ground (30 Dec 2026). The exact limit isn't known.
 - A map without a map-wide row in `Light.dbc` shows a bright green haze. Copying another map's row fixes it (confirmed in game).
 - A ground texture without its `_s.blp` file shows as bright green, unless the client's `specular` setting is 0 (confirmed in game, 29 Dec 2026).
 - The client crashes while loading the character list if a character is logged out on a map that its patches no longer have (30 Dec 2026).
@@ -48,7 +51,7 @@ These took testing to find out, so don't assume otherwise without a new test.
 - Two stock Azeroth tiles hold 760 and 1,243 models. The fullest stock tile holds 3,576. Our test tile holds 516.
 - Elwynn Forest has 7 to 9 trees per 100 x 100 yards and about as many bushes, in clumps, at scales of about 0.75 to 1.2. Trees stand at ground level up to about 25° and are sunk by a yard or more on steeper ground.
 - Grass: each texture layer names a row in `GroundEffectTexture.dbc`, and the chunk header (0x40, two bits per cell) says which layer counts in each of 8x8 cells. On stock tiles that is the layer that shows most, wherever one clearly does. No client table links textures to grass, so ours is counted from all stock maps.
-- The chunk header also has a bit per cell to turn grass off (0x50). Stock maps use it on about 2% of cells, mostly roads and rock. We don't set it.
+- The chunk header also has a bit per cell to turn grass off (0x50). Stock maps use it on about 2% of cells, mostly roads and rock. The byte is the row and the lowest bit is the westernmost cell. Where grass could grow under a floor less than a yard above the ground, stock maps turn it off in about half of the cells (4,613 of 5,774 tiles read, 30 Dec 2026). We turn it off wherever a building's floor is up to 2 yards above the ground or half a yard below. 99% of the client's grass is less than 2 yards high.
 
 **Water** (measured on all 3,606 tiles of the four stock continents)
 

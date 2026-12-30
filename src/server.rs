@@ -676,6 +676,8 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
         .map(|(t, share)| {
             let grass = if world.grass.models(t).is_empty() {
                 ""
+            } else if world.ground.is_floored(x, y) {
+                " (no grass, because of a building's floor)"
             } else {
                 " (grass)"
             };

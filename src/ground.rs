@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap},
+    collections::{BinaryHeap, HashMap, HashSet},
     thread,
 };
 
@@ -41,6 +41,10 @@ const MISFIT: f64 = 0.5;
 /// How deep below the ground a floor must be to count as a cellar or cave.
 const CELLAR: f64 = 2.5;
 
+/// Grass grows through floors that are less than this above the ground, in
+/// yards. Of the client's 365 kinds of grass, 99% are less high.
+const GRASS: f64 = 2.0;
+
 /// Square yards below which an area isn't worth reporting.
 pub const SMALL: f64 = 100.0;
 
@@ -50,6 +54,12 @@ pub fn corner(tile: Tile) -> [f64; 2] {
         (32.0 - tile[1] as f64) * TILE,
         (32.0 - tile[0] as f64) * TILE,
     ]
+}
+
+/// The square that a cell is in. Squares are numbered like cells.
+fn square_of(cell: usize) -> usize {
+    let (row, col) = (cell / SIDE, cell % SIDE);
+    row / FINE * SQUARES + col / FINE
 }
 
 /// The tile that holds a point.
@@ -98,6 +108,8 @@ pub struct Ground {
     blockers: HashMap<usize, usize>,
     /// Index of the building over a cell, or within a yard of it.
     buildings_at: HashMap<usize, usize>,
+    /// Squares with a building's floor near the ground, numbered like the cells.
+    floored: HashSet<usize>,
     sites: Vec<Site>,
 }
 
@@ -111,6 +123,8 @@ struct Site {
     inside: Vec<usize>,
     /// Cells with any of it above the ground.
     outline: Vec<usize>,
+    /// Squares with a floor near the ground.
+    floored: HashSet<usize>,
     warnings: Vec<String>,
 }
 
@@ -156,6 +170,7 @@ impl Ground {
             regions: vec![],
             blockers: HashMap::new(),
             buildings_at: HashMap::new(),
+            floored: HashSet::new(),
             sites: vec![],
         }
     }
@@ -185,6 +200,7 @@ impl Ground {
         for site in &self.sites {
             let cells = site.outline.iter().map(|cell| (*cell, site.object));
             self.buildings_at.extend(cells);
+            self.floored.extend(&site.floored);
         }
         let warnings = self.sites.iter().flat_map(|s| s.warnings.clone());
         warnings.collect()
@@ -206,6 +222,14 @@ impl Ground {
                 self.buildings_at.get(&cell).copied()
             })
         })
+    }
+
+    /// Whether a point is in a square with a building's floor near the ground: up
+    /// to `GRASS` above it, or so little below it that nobody is warned. No grass
+    /// grows there, because it would show inside.
+    pub fn is_floored(&self, x: f64, y: f64) -> bool {
+        self.cell_at(x, y)
+            .is_some_and(|cell| self.floored.contains(&square_of(cell)))
     }
 
     /// `plane` is the height of the ground that the building was made for.
@@ -262,6 +286,7 @@ impl Ground {
         surfaces.sort_unstable_by(|a, b| a.cell.cmp(&b.cell).then(a.z.total_cmp(&b.z)));
 
         let mut inside = vec![];
+        let mut floored = HashSet::new();
         // Where the ground comes through a floor that should be above it.
         let mut through: Vec<(f64, usize)> = vec![];
         let (mut deepest, mut deep) = (0.0f64, 0);
@@ -272,6 +297,10 @@ impl Ground {
             let near = |s: &&Surface| s.floor && (-KNEE..=HEAD).contains(&(s.z - ground));
             if top > ground + HEAD && all.iter().any(|s| near(&s)) {
                 inside.push(cell);
+            }
+            let low = |s: &Surface| s.floor && (-MISFIT..GRASS).contains(&(s.z - ground));
+            if all.iter().any(low) {
+                floored.insert(square_of(cell));
             }
             for (i, s) in all.iter().enumerate().filter(|(_, s)| s.floor) {
                 let room = all[i + 1..].iter().find(|o| o.z > s.z + 0.1);
@@ -342,6 +371,7 @@ impl Ground {
             solid,
             inside,
             outline,
+            floored,
             warnings,
         }
     }
@@ -1257,6 +1287,12 @@ mod tests {
         let (x, y) = (-266.0 + 12.0 * cos, 266.0 + 12.0 * sin);
         assert_eq!(g.building_near(x, y, 1.0), None);
         assert_eq!(g.building_near(x, y, 5.0), Some(0));
+        // Grass would come through the floor, which is at 0.3.
+        assert!(g.is_floored(-266.0, 266.0) && !g.is_floored(x, y));
+        // A floor out of its reach leaves it alone.
+        let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+        g.settle(&[build(&model, &g, 3.0)], &[3.0]);
+        assert!(!g.is_floored(-266.0, 266.0));
     }
 
     #[test]

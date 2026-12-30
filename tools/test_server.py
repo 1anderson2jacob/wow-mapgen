@@ -183,6 +183,8 @@ class Files:
         # models by their id, with the position in world coordinates.
         self.heights, self.layers, self.lists, self.models = {}, {}, {}, {}
         self.water, self.buildings, self.building_lists = {}, {}, {}
+        # Rows and columns of a chunk's 8x8 squares where grass is turned off.
+        self.bare = {}
         for tile in TILES:
             self.read(root, *tile)
 
@@ -217,6 +219,8 @@ class Files:
             base = check.unpack("f", d, head + 0x70)[0]
             self.heights[key] = [base + v for v in check.unpack("145f", d, chunk + heights + 8)]
             self.lists[key] = {ids[r] for r in check.unpack(f"{refs}I", d, chunk + ref + 8)}
+            rows = check.unpack("8B", d, head + 0x50)
+            self.bare[key] = {(r, k) for r in range(8) for k in range(8) if rows[r] >> k & 1}
             count = check.unpack("I", d, head + 0x38)[0]
             listed = check.unpack(f"{count}I", d, chunk + ref + 8 + 4 * refs)
             self.building_lists[key] = {buildings[r] for r in listed}
@@ -398,20 +402,62 @@ def apart(a, b):
     return False
 
 
-def vertices(group):
-    """The corners of the walls in one group of a building."""
-    at = 12 + 8 + 68
+def parts(group):
+    """Where the data of each part of one group of a building starts, and its size."""
+    at, found = 12 + 8 + 68, {}
     while at + 8 <= len(group):
         size = check.unpack("I", group, at + 4)[0]
-        if check.magic(group, at) == "MOVT":
-            return [check.unpack("3f", group, k) for k in range(at + 8, at + 8 + size, 12)]
+        found[check.magic(group, at)] = at + 8, size
         at += 8 + size
-    return []
+    return found
+
+
+def vertices(group):
+    """The corners of the walls in one group of a building."""
+    at, size = parts(group).get("MOVT", (0, 0))
+    return [check.unpack("3f", group, k) for k in range(at, at + size, 12)]
+
+
+def triangles(group):
+    """The triangles in one group of a building that players collide with."""
+    found, corners = parts(group), vertices(group)
+    if "MOPY" not in found:
+        return []
+    (kinds, size), (at, _) = found["MOPY"], found["MOVI"]
+    out = []
+    for i in range(size // 2):
+        flags, material = group[kinds + 2 * i], group[kinds + 2 * i + 1]
+        if flags & 8 or flags & 0x24 == 0x20 or material == 255:
+            out.append([corners[k] for k in check.unpack("3H", group, at + 6 * i)])
+    return out
+
+
+def floor_spots(files, building, solid):
+    """Spots of about a yard with a floor of the building near the ground: the
+    chunk and its 8x8 square, and how far above the ground the floor is."""
+    step = CHUNK / 32
+    for triangle in solid:
+        a, b, c = (turned(building, p) for p in triangle)
+        u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
+        up = u[0] * v[1] - u[1] * v[0]
+        aside = math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2])
+        if up <= 1e-9 or math.degrees(math.atan2(aside, up)) >= 50:
+            continue
+        rows, cols = ([(MIDDLE - p[k]) / step for p in (a, b, c)] for k in (0, 1))
+        for row in range(int(min(rows)), int(max(rows)) + 1):
+            for col in range(int(min(cols)), int(max(cols)) + 1):
+                x, y = MIDDLE - (row + 0.5) * step, MIDDLE - (col + 0.5) * step
+                s = ((x - a[0]) * v[1] - (y - a[1]) * v[0]) / up
+                t = ((y - a[1]) * u[0] - (x - a[0]) * u[1]) / up
+                key = files.locate(x, y)[0]
+                if min(s, t, 1 - s - t) >= 0 and key in files.heights:
+                    z = a[2] + s * u[2] + t * v[2]
+                    yield (key, (row % 32 // 4, col % 32 // 4)), z - files.height(x, y)
 
 
 def compare_buildings(files, client, binary):
-    """Height, box, and which chunks list each building; and that no tree stands
-    in a wall."""
+    """Height, box, and which chunks list each building; that no tree stands in
+    a wall; and that grass is turned off where it would come through a floor."""
     with open(HEIGHTS) as f:
         usual = {r[0]: float(r[1]) for r in (line.split("\t") for line in f)}
     paths = sorted({b["path"] for b in files.buildings.values()})
@@ -425,6 +471,8 @@ def compare_buildings(files, client, binary):
                   for p, d in roots.items()}
         extract([g for some in groups.values() for g in some])
         walls = {p: [v for g in some for v in vertices(check.read(folder, g))]
+                 for p, some in groups.items()}
+        solid = {p: [t for g in some for t in triangles(check.read(folder, g))]
                  for p, some in groups.items()}
     wrong, nearest = [], math.inf
     trees = [m for m in files.models.values() if m[0] in TREES]
@@ -451,10 +499,25 @@ def compare_buildings(files, client, binary):
         for p in [turned(b, v) for v in walls[b["path"]]] if near else []:
             if files.locate(*p[:2])[0] in files.heights and p[2] > files.height(*p[:2]) + 0.1:
                 nearest = min(nearest, *(math.hypot(t[1] - p[0], t[2] - p[1]) for t in near))
+    # Squares that must be bare, and those that may be if rounding decides.
+    must, may = set(), set()
+    for b in files.buildings.values():
+        for square, above in floor_spots(files, b, solid[b["path"]]):
+            if -0.49 < above < 1.99:
+                must.add(square)
+            if -0.51 < above < 2.01:
+                may.add(square)
+    bare = {(key, square) for key, squares in files.bare.items() for square in squares}
+    if must - bare:
+        wrong.append(f"grass under a floor in {len(must - bare)} squares")
+    # Furniture that stands outside has level parts too, which aren't in these files.
+    if len(bare - may) > 0.05 * len(bare):
+        wrong.append(f"no grass in {len(bare - may)} squares without a floor")
     leaning = sum(any(b["lean"]) for b in files.buildings.values())
     return (not wrong and len(files.buildings) == 4 and leaning == 1 and 1.5 < nearest < 40,
             f"{len(files.buildings)} buildings, {leaning} of them leaning, nearest tree "
-            f"{nearest:.1f} yd from a wall, wrong: {wrong[:5]}")
+            f"{nearest:.1f} yd from a wall, grass off in {len(bare)} squares, {len(bare - may)} of "
+            f"them without a floor, wrong: {wrong[:5]}")
 
 
 def test_buildings(server):
@@ -482,6 +545,8 @@ def test_buildings(server):
     said, worked = server.call("find_route", map="Village", **{"from": [-400, 40], "to": [-400, 100]})
     expect("inside building-4" in inside and not worked and "inside building-4" in said,
            "the inn is indoors, and no route goes there")
+    outside = server.ok("inspect", map="Village", points=[[-400, 40]])
+    expect("no grass, because" in inside and "(grass)" in outside, "grass grows beside the inn, not in it")
     said = server.ok("find_route", map="Village", **{"from": [-400, 50], "to": [-400, 150]})
     yards = int(re.match(r"Yes: (\d+) yd", said)[1])
     expect(yards > 103, f"a route leads around the inn, {yards} yd instead of 100")

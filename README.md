@@ -106,6 +106,8 @@ The client grows grass by itself, depending on the ground texture. Each texture 
 target/release/wow-mapgen survey "<client folder>" src/grass.tsv
 ```
 
+No grass grows where a building's floor is near the ground, because it would show inside. The game can only turn grass off in squares of about 4 yards, so a strip of up to that width beside the walls is bare too.
+
 ## Build
 
 `build_map`, or this command, writes a map to `out/<map>` and runs both checkers on it:
