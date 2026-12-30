@@ -10,7 +10,7 @@ There are three maps so far, all made over MCP and tried in the 3.3.5a client on
 - `maps/Volcano.json`: nine tiles, with a volcano in a swamp, wetlands around that, and forest around it all.
 - `maps/MapgenHouses.json`: a one-tile test map with buildings.
 
-The insides of buildings and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
+Cellars, mines and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
 
 ## Set up
 
@@ -47,7 +47,7 @@ To use the server from Claude Code, put this in `.mcp.json` in this folder, with
 | `find_assets` | Search the client for textures and the grass that grows on them, models, buildings and light |
 | `build_map` | Generate the game files and check them |
 
-Positions are world coordinates in yards, as `.gps` shows them in game: x grows north, y grows west.
+Positions are world coordinates in yards, as `.gps` shows them in game: x grows north, y grows west. For `inspect` and `find_route`, `[x, y]` means ground level, and `[x, y, z]` the floor nearest height z.
 
 Features apply in the order they are listed. Each has a permanent id, such as `hill-2`, that is never reused.
 
@@ -86,7 +86,8 @@ A `building` places a whole WMO: a house, tower, castle or ruin. `find_assets` w
 - **Ground:** a building needs level ground, so put a `level` under it. If one side hangs in the air or the ground comes through the floor, a warning says which `level` would fit.
 - **Furniture:** what is always there, plus one of the building's furniture sets if you name it.
 - **Leaning:** `lean_front` and `lean_right`, for ruins and wrecks. Buildings can't be scaled.
-- **Not yet:** routes lead around buildings, because their insides aren't worked out. Cellars and mines need holes in the ground, which aren't supported either.
+- **Indoors:** routes lead through doorways and up stairs. `inspect` lists every floor at a point, `view_map` can show one level, and a map's summary says how much of each building players can reach. Steps up to 0.9 yards count as walkable.
+- **Not yet:** nothing can be placed on a building's floor, and cellars and mines need holes in the ground.
 
 This makes the table again, in about a minute. It also places every building of Blizzard's maps again and reports how many boxes and chunk lists come out the same:
 

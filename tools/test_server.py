@@ -35,6 +35,8 @@ BUSH = MODELS + "bush/elwynnbush09.m2"
 BUILDINGS = "world/wmo/azeroth/buildings/"
 FARM, INN = BUILDINGS + "human_farm/farm.wmo", BUILDINGS + "goldshireinn/goldshireinn.wmo"
 TOWER = BUILDINGS + "guardtower/guardtower.wmo"
+ABBEY = BUILDINGS + "nsabbey/nsabbey.wmo"
+ORC_INN = "world/wmo/kalimdor/buildings/orcinn/orcinn.wmo"
 SHIP = "world/wmo/dungeon/md_shipwreck/shipwreck_d.wmo"
 HEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "buildings.tsv")
 ROAD = [[-60, 500], [-120, 260], [-400, -300]]
@@ -92,10 +94,10 @@ class Server:
             sys.exit(f"{tool} failed: {text}")
         return text
 
-    def inspect(self, points):
+    def inspect(self, points, name=MAP):
         out = []
         for i in range(0, len(points), 50):
-            out += self.ok("inspect", map=MAP, points=points[i:i + 50]).split("\n\n")
+            out += self.ok("inspect", map=name, points=points[i:i + 50]).split("\n\n")
         return out
 
 
@@ -106,12 +108,20 @@ class Servers:
     def __init__(self, count, *arguments):
         self.all = [Server(*arguments) for _ in range(count)]
 
-    def inspect(self, points):
+    def inspect(self, points, name=MAP):
         size = -(-len(points) // len(self.all))
         with ThreadPoolExecutor() as pool:
-            parts = pool.map(lambda s, i: s.inspect(points[i:i + size]),
+            parts = pool.map(lambda s, i: s.inspect(points[i:i + size], name),
                              self.all, range(0, len(points), size))
             return [text for part in parts for text in part]
+
+    def map(self, items, work):
+        """Does `work` with a server and each item, and returns the results in order."""
+        count = len(self.all)
+        with ThreadPoolExecutor() as pool:
+            parts = list(pool.map(lambda i: [work(self.all[i], item) for item in items[i::count]],
+                                  range(count)))
+        return [parts[i % count][i // count] for i in range(len(items))]
 
 
 def features(rng):
@@ -432,6 +442,26 @@ def triangles(group):
     return out
 
 
+def usual_heights():
+    with open(HEIGHTS) as f:
+        return {r[0]: float(r[1]) for r in (line.split("\t") for line in f)}
+
+
+def read_buildings(client, binary, paths):
+    """The root file of each building, and the files of its groups."""
+    paths = sorted(paths)
+    with tempfile.TemporaryDirectory() as folder:
+        def extract(names):
+            subprocess.run([binary, "extract", client, folder, *names], check=True,
+                           stdout=subprocess.DEVNULL)
+        extract(paths)
+        roots = {p: check.read(folder, p) for p in paths}
+        groups = {p: [f"{p[:-4]}_{i:03}.wmo" for i in range(check.unpack("I", d, 24)[0])]
+                  for p, d in roots.items()}
+        extract([g for some in groups.values() for g in some])
+        return roots, {p: [check.read(folder, g) for g in some] for p, some in groups.items()}
+
+
 def floor_spots(files, building, solid):
     """Spots of about a yard with a floor of the building near the ground: the
     chunk and its 8x8 square, and how far above the ground the floor is."""
@@ -458,22 +488,10 @@ def floor_spots(files, building, solid):
 def compare_buildings(files, client, binary):
     """Height, box, and which chunks list each building; that no tree stands in
     a wall; and that grass is turned off where it would come through a floor."""
-    with open(HEIGHTS) as f:
-        usual = {r[0]: float(r[1]) for r in (line.split("\t") for line in f)}
-    paths = sorted({b["path"] for b in files.buildings.values()})
-    with tempfile.TemporaryDirectory() as folder:
-        def extract(names):
-            subprocess.run([binary, "extract", client, folder, *names], check=True,
-                           stdout=subprocess.DEVNULL)
-        extract(paths)
-        roots = {p: check.read(folder, p) for p in paths}
-        groups = {p: [f"{p[:-4]}_{i:03}.wmo" for i in range(check.unpack("I", d, 24)[0])]
-                  for p, d in roots.items()}
-        extract([g for some in groups.values() for g in some])
-        walls = {p: [v for g in some for v in vertices(check.read(folder, g))]
-                 for p, some in groups.items()}
-        solid = {p: [t for g in some for t in triangles(check.read(folder, g))]
-                 for p, some in groups.items()}
+    usual = usual_heights()
+    roots, groups = read_buildings(client, binary, {b["path"] for b in files.buildings.values()})
+    walls = {p: [v for g in some for v in vertices(g)] for p, some in groups.items()}
+    solid = {p: [t for g in some for t in triangles(g)] for p, some in groups.items()}
     wrong, nearest = [], math.inf
     trees = [m for m in files.models.values() if m[0] in TREES]
     for uid, b in files.buildings.items():
@@ -539,18 +557,18 @@ def test_buildings(server):
         r"points \[\[(\S+), (\S+), (\S+)\]\] and width (\d+)", said).groups())
     pad = {"kind": "level", "points": [[x, y, z]], "width": width, "edge": 10}
     said = server.ok("add_features", **at, features=[pad])
-    expect("building-2" not in said, "the level that the warning asks for fits the farm")
+    expect("WARNING building-2" not in said, "the level that the warning asks for fits the farm")
 
     inside = server.ok("inspect", map="Village", points=[[-400, 100]])
-    said, worked = server.call("find_route", map="Village", **{"from": [-400, 40], "to": [-400, 100]})
-    expect("inside building-4" in inside and not worked and "inside building-4" in said,
-           "the inn is indoors, and no route goes there")
+    said = server.ok("find_route", map="Village", **{"from": [-400, 40], "to": [-400, 100]})
+    expect("under a roof: walkable, region 1" in inside and said.startswith("Yes"),
+           "the inn is indoors, and a route leads into it")
+    said, worked = server.call("find_route", map="Village", **{"from": [-400, 40], "to": [-400, 100, 90]})
+    expect(not worked and "nothing to stand on" in said, "find_route refuses a height without a floor")
+    said, worked = server.call("inspect", map="Village", points=[[-400]])
+    expect(not worked and "[x, y, z]" in said, "inspect refuses half a point")
     outside = server.ok("inspect", map="Village", points=[[-400, 40]])
     expect("no grass, because" in inside and "(grass)" in outside, "grass grows beside the inn, not in it")
-    said = server.ok("find_route", map="Village", **{"from": [-400, 50], "to": [-400, 150]})
-    yards = int(re.match(r"Yes: (\d+) yd", said)[1])
-    expect(yards > 103, f"a route leads around the inn, {yards} yd instead of 100")
-
     for what, change, why in [
         ("a furniture set that isn't there", {"furniture": "Set_Z"}, "Set_A"),
         ("a part of a building", {"model": FARM[:-4] + "_000.wmo"}, "only a part"),
@@ -564,6 +582,150 @@ def test_buildings(server):
     listed = server.ok("find_assets", kind="building", words="human_farm/farm.wmo")
     expect("1 of 1 found" in listed and "Set_A (18 things)" in listed and "33 times" in listed,
            "find_assets lists the farm with its furniture")
+
+
+class Walker:
+    """Walks over the triangles of some buildings on level ground, to try the
+    server's routes. Knows no furniture. The server allows steps of 0.9 yards,
+    and on a slope its heights are up to 0.2 off."""
+    BUCKET, STEP, SLACK = 2, 1.1, 0.6
+
+    def __init__(self, ground, buildings, solid):
+        self.ground, self.near = ground, {}
+        for b in buildings:
+            for triangle in solid[b["path"]]:
+                t = [turned(b, p) for p in triangle]
+                xs, ys = ([int(p[k] // self.BUCKET) for p in t] for k in (0, 1))
+                for i in range(min(xs), max(xs) + 1):
+                    for j in range(min(ys), max(ys) + 1):
+                        self.near.setdefault((i, j), []).append(t)
+
+    def around(self, x, y):
+        return self.near.get((int(x // self.BUCKET), int(y // self.BUCKET)), [])
+
+    def surfaces(self, x, y):
+        """Height of everything above a point, and whether it can be stood on."""
+        out = [(self.ground, True)]
+        for a, b, c in self.around(x, y):
+            u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
+            up = u[0] * v[1] - u[1] * v[0]
+            if abs(up) < 1e-9:
+                continue
+            s = ((x - a[0]) * v[1] - (y - a[1]) * v[0]) / up
+            t = ((y - a[1]) * u[0] - (x - a[0]) * u[1]) / up
+            if min(s, t, 1 - s - t) >= 0:
+                aside = math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2])
+                out.append((a[2] + s * u[2] + t * v[2], up > 0 and aside / up < math.tan(math.radians(50))))
+        return sorted(out)
+
+    def hits(self, p, q):
+        """Whether something solid is between two points."""
+        d = [b - a for a, b in zip(p, q)]
+        for a, b, c in self.around(*p[:2]):
+            u, v = [y - x for x, y in zip(a, b)], [y - x for x, y in zip(a, c)]
+            h = [d[1] * v[2] - d[2] * v[1], d[2] * v[0] - d[0] * v[2], d[0] * v[1] - d[1] * v[0]]
+            det = sum(x * y for x, y in zip(u, h))
+            if abs(det) < 1e-12:
+                continue
+            w = [y - x for x, y in zip(a, p)]
+            s = sum(x * y for x, y in zip(w, h)) / det
+            k = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]]
+            t = sum(x * y for x, y in zip(d, k)) / det
+            along = sum(x * y for x, y in zip(v, k)) / det
+            if s >= 0 and t >= 0 and s + t <= 1 and 0 <= along <= 1:
+                return True
+        return False
+
+    def walk(self, points):
+        """What goes wrong on the way, or None."""
+        (x, y, z), lost = points[0], 0
+        for (ax, ay, _), (bx, by, _) in zip(points, points[1:]):
+            steps = max(1, round(math.hypot(bx - ax, by - ay) / 0.1))
+            for i in range(1, steps + 1):
+                nx, ny = ax + (bx - ax) * i / steps, ay + (by - ay) * i / steps
+                floors = [h for h, stands in self.surfaces(nx, ny) if stands and abs(h - z) <= self.STEP]
+                # Low steep edges are stepped over, also at a slant.
+                lost = 0 if floors else lost + math.hypot(nx - x, ny - y)
+                if lost > self.SLACK:
+                    return f"no floor at {nx:.1f}, {ny:.1f}, {z:.1f}"
+                height = max(floors, default=z)
+                for body in (1.0, 1.7):
+                    if self.hits((x, y, max(z, height) + body), (nx, ny, max(z, height) + body)):
+                        return f"a wall at {nx:.1f}, {ny:.1f}, {z:.1f}"
+                x, y, z = nx, ny, height
+        # The last point is the middle of a column that may have an edge in it.
+        ends = [h for dx in (-0.15, 0, 0.15) for dy in (-0.15, 0, 0.15)
+                for h, _ in self.surfaces(x + dx, y + dy) if abs(h - z) <= self.STEP]
+        off = min(abs(h - points[-1][2]) for h in [z, *ends])
+        return f"ends {off:.1f} yd off in height" if off > 0.4 else None
+
+
+def test_floors(servers, client, binary):
+    """Compares the floors and routes that the server finds in some buildings
+    with the triangles in their files."""
+    ground, usual = 20, usual_heights()
+    places = [(TOWER, [-100, 100], 0), (INN, [-100, 250], 17), (ABBEY, [-300, 150], 45),
+              (ORC_INN, [-300, 350], 200), (FARM, [-430, 430], 90)]
+    server = servers.all[0]
+    said = server.ok("create_map", map="Floors", label="build", id=903, name="Floors",
+                     tiles=[[31, 32]], base_height=ground, base_texture=GROUND + "elwynngrassbase.blp")
+    said = server.ok("add_features", map="Floors", label="build", features=[
+        {"kind": "building", "model": m, "at": at, "facing": facing} for m, at, facing in places])
+    reached = [int(n) for n in re.findall(r"building-\d+: players can reach (\d+) sq yd", said)]
+    expect(len(reached) == 5 and min(reached) > 80, f"all 5 buildings can be entered: {reached} sq yd")
+
+    roots, groups = read_buildings(client, binary, {m for m, _, _ in places})
+    solid = {p: [t for g in some for t in triangles(g)] for p, some in groups.items()}
+    buildings = [{"path": m, "at": (*at, ground + usual[m]), "facing": facing, "lean": (0, 0)}
+                 for m, at, facing in places]
+    walker = Walker(ground, buildings, solid)
+
+    rng, points = random.Random(6), []
+    for b in buildings:
+        box = check.unpack("6f", roots[b["path"]], 20 + 36)
+        for _ in range(120):
+            p = turned(b, (rng.uniform(box[0], box[3]), rng.uniform(box[1], box[4]), 0))
+            points.append([round(p[0], 2), round(p[1], 2)])
+    line = re.compile(r"(?:floor of (\S+)|ground level) at (\S+) yd(?:, under a roof)?: (.*)")
+    texts = servers.inspect(points, "Floors")
+    listed = [[(m[1], float(m[2]), m[3]) for m in line.finditer(t)] for t in texts]
+    # Away from the walls there is only the ground, which gets no list.
+    listed = [floors or [(None, ground, "ground")] * ("\n  walkable" in t)
+              for floors, t in zip(listed, texts)]
+
+    # Every floor that is listed exists, and every roomy one is listed. A
+    # column is a quarter of a yard wide, so on slopes heights are a bit off.
+    total, made_up, roomy, missed, goals = 0, 0, 0, 0, []
+    for (x, y), floors in zip(points, listed):
+        near = [walker.surfaces(x + dx, y + dy) for dx in (-0.4, 0, 0.4) for dy in (-0.4, 0, 0.4)]
+        for owner, z, about in floors:
+            total += 1
+            real = any(abs(h - z) < 0.3 for some in near for h, _ in some)
+            made_up += not real
+            if real and owner and about.startswith("walkable") and "close to" not in about:
+                goals.append([x, y, z])
+        for h, stands in near[4]:
+            level = all(any(s and abs(o - h) < 0.1 for o, s in some)
+                        and not any(h + 0.1 < o < h + 2.6 for o, _ in some) for some in near)
+            if stands and level:
+                roomy += 1
+                missed += not any(abs(z - h) < 0.15 for _, z, _ in floors)
+    # Furniture isn't in the building's own files.
+    expect(total > 500 and roomy > 200 and made_up <= total * 0.03 and missed <= roomy * 0.03,
+           f"{total} floors listed, {made_up} of them not in the files; {missed} of {roomy} roomy "
+           "ones aren't listed")
+
+    goals = rng.sample(goals, 60)
+    faults, high = [], 0
+    for goal, said in zip(goals, servers.map(goals, lambda s, g: s.ok(
+            "find_route", map="Floors", **{"from": [-200, 480], "to": g}))):
+        way = [tuple(map(float, m)) for m in re.findall(r"^  (\S+), (\S+), ([-\d.]+)", said, re.M)]
+        fault = walker.walk(way) if said.startswith("Yes") else "no route"
+        high += goal[2] > ground + 6
+        if fault:
+            faults.append((goal, fault))
+    expect(not faults and high > 10,
+           f"60 routes into buildings can be walked, {high} of them upstairs; faults: {faults[:4]}")
 
 
 def road_distance(x, y):
@@ -681,9 +843,11 @@ def main():
                     for f in (compare_heights, compare_water, compare_textures)]
             work += [pool.submit(f, before, client, binary) for f in (compare_lists, compare_buildings)]
             village = pool.submit(test_buildings, Server(binary, client, root))
+            floors = pool.submit(test_floors, Servers(4, binary, client, root), client, binary)
             for w in work:
                 expect(*w.result())
             village.result()
+            floors.result()
 
         things = {u: m for u, m in before.models.items() if u > len(added)}
         counts = [int(n) for n in re.findall(r"scatter-\d+: (\d+) things", summary)]

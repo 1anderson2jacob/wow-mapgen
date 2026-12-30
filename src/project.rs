@@ -7,7 +7,7 @@ use crate::{
     client::Client,
     dbc,
     grass::Grass,
-    ground::{Ground, SMALL, WALKABLE, tile_at},
+    ground::{Ground, SMALL, SMALL_FLOOR, WALKABLE, tile_at},
     history::{Difference, History, Revision, check_label},
     model::{Model, Placed},
     scatter::{self, Outcome, Things},
@@ -34,6 +34,8 @@ const PATCH_BLOCK_SIZE: u16 = 3;
 /// Models and buildings on the fullest tiles in Blizzard's own maps.
 const STOCK_MOST: usize = 3576;
 const STOCK_MOST_BUILDINGS: usize = 63;
+/// Buildings that a summary has room for.
+const MOST_LISTED: usize = 30;
 const MAP_DBC: &str = "DBFilesClient\\Map.dbc";
 const LIGHT_DBC: &str = "DBFilesClient\\Light.dbc";
 
@@ -690,7 +692,7 @@ impl World<'_> {
         let map_area = count as f64 * crate::spec::TILE.powi(2);
         let regions = &self.ground.regions;
         let swimming: f64 = regions.iter().map(|r| r.swimming).sum();
-        let walkable = regions.iter().map(|r| r.square_yards).sum::<f64>() - swimming;
+        let walkable = self.ground.walkable();
         out += &format!(
             "{:.1}% of the map is walkable (up to {WALKABLE:.0} degrees and not inside something solid)\n",
             100.0 * walkable / map_area
@@ -705,8 +707,14 @@ impl World<'_> {
         if lava > 0.0 {
             out += &format!("{:.1}% is lava, which players can't cross\n", 100.0 * lava);
         }
+        // With the floors above each other, that can be more than the map.
+        let all: f64 = regions
+            .iter()
+            .filter(|r| r.outside)
+            .map(|r| r.square_yards)
+            .sum();
         // Slivers on steep ground are common and nobody needs to hear of them.
-        let large = |r: &&crate::ground::Region| r.square_yards >= SMALL;
+        let large = |r: &&crate::ground::Region| r.outside && r.square_yards >= SMALL;
         for (i, r) in regions
             .iter()
             .enumerate()
@@ -714,10 +722,10 @@ impl World<'_> {
             .take(10)
         {
             out += &format!(
-                "region {}: {:.0} sq yd ({:.1}% of the map{}), around {:.1}, {:.1}\n",
+                "region {}: {:.0} sq yd ({:.1}% of all{}), around {:.1}, {:.1}\n",
                 i + 1,
                 r.square_yards,
-                100.0 * r.square_yards / map_area,
+                100.0 * r.square_yards / all,
                 match 100.0 * r.swimming / r.square_yards {
                     share if share >= 0.1 => format!(", {share:.1}% of it swimming"),
                     _ => String::new(),
@@ -732,12 +740,14 @@ impl World<'_> {
                 "Players can't walk or swim between these {total} regions; find_route shows what is in the way.\n"
             );
         }
-        if regions.len() > total {
+        let outside = regions.iter().filter(|r| r.outside).count();
+        if outside > total {
             out += &format!(
                 "{} more patch(es) under {SMALL} sq yd are cut off\n",
-                regions.len() - total
+                outside - total
             );
         }
+        out += &self.floors();
         for w in self.ground.water.sources.iter().filter(|w| w.area > 0.0) {
             let [lo, hi] = w.level;
             let level = if hi - lo < 0.05 {
@@ -782,6 +792,35 @@ impl World<'_> {
         }
         for warning in &self.warnings {
             out += &format!("WARNING {warning}\n");
+        }
+        out
+    }
+
+    /// How much of each building players can get into or onto.
+    fn floors(&self) -> String {
+        let mut out = String::new();
+        let sums = self.ground.floor_sums(self.objects.len());
+        let all = self.objects.iter().zip(sums);
+        let buildings = all.filter(|(o, _)| o.building.is_some());
+        for (listed, (o, sum)) in buildings.enumerate() {
+            if listed == MOST_LISTED {
+                out += "and more buildings; inspect shows the floors at a point\n";
+                break;
+            }
+            out += &format!("{}: ", o.id);
+            out += &if sum.reached < SMALL_FLOOR {
+                "players can't get into it or onto it".to_string()
+            } else {
+                let [lowest, highest] = [sum.lowest, sum.highest];
+                format!(
+                    "players can reach {:.0} sq yd of floor, from {lowest:.1} to {highest:.1} yd",
+                    sum.reached
+                )
+            };
+            if sum.missed >= SMALL_FLOOR {
+                out += &format!(", but not {:.0} sq yd under its roof", sum.missed);
+            }
+            out += "\n";
         }
         out
     }

@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 30, 2026 · updated after building 2d. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Dec 30, 2026 · updated after building the indoor routes of 2e. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -24,7 +24,7 @@ An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human 
 - Lighting is chosen per map, when making a real map (the user, 29 Dec 2026). Until then maps copy Eastern Kingdoms' light.
 - Buildings come in three steps, 2d to 2f, and the goal is to place any building, not a chosen few (the user, 29 Dec 2026).
 - Points can have a height: `[x, y]` is ground level, `[x, y, z]` the floor nearest `z`. Things on a building name it in `on` and the floor by `height` above its origin, and move with it (the user, 30 Dec 2026).
-- 2e is built in this order: grass, walking indoors, things on floors, bridges (the user, 30 Dec 2026). Grass is **[impl]**.
+- 2e is built in this order: grass, walking indoors, things on floors, bridges (the user, 30 Dec 2026). Grass and walking indoors are **[impl]**.
 - Uneven ground under a building gets a warning; nothing flattens it unasked (the user, 29 Dec 2026). **[impl]**
 - Buildings stand at the height Blizzard usually gives them (the user, 29 Dec 2026). **[impl]**
 - Choices such as the viewer are the user's: ask, don't settle them.
@@ -38,7 +38,7 @@ These took testing to find out, so don't assume otherwise without a new test.
 **Client**
 
 - Players can't walk up slopes steeper than about 50°. On the test ridge, the user stopped where the ground goes from 43–45° to 53° (29 Dec 2026).
-- Players can walk up steps of at least 0.9 yards: the user walked all over the ground floor of the orc inn, whose floor is about that far above the ground (30 Dec 2026). The exact limit isn't known.
+- Players can walk up a step of 0.91 yards but not of 1.07, except at its corner (the user, an orc, at edges in the abbey on `MapgenHouses`, 30 Dec 2026). The files show nothing different at that corner. Our tools allow 0.9 everywhere. So a step of about a yard is no safe barrier.
 - A map without a map-wide row in `Light.dbc` shows a bright green haze. Copying another map's row fixes it (confirmed in game).
 - A ground texture without its `_s.blp` file shows as bright green, unless the client's `specular` setting is 0 (confirmed in game, 29 Dec 2026).
 - The client crashes while loading the character list if a character is logged out on a map that its patches no longer have (30 Dec 2026).
@@ -68,6 +68,8 @@ These took testing to find out, so don't assume otherwise without a new test.
 - Buildings can't be scaled, and none shares a unique id with a model on its tile.
 - Working doors aren't part of ordinary buildings, only the openings. This goes by the names of their furniture.
 - The fullest stock tile has 63 buildings.
+- Of 1,617 openings between rooms that are about the size of a door, 99% are at least 2 yards wide and half at least 3.8. Only 705 buildings mark such openings, so they are no way to find doors.
+- Indoors, the ground is split into columns of about a quarter of a yard. Twice that is too coarse: one of two farms came out shut. With steps measured from floor to floor, turning a building changes the area that can be reached by 0.2% to 4.4%, on six test buildings at five angles.
 
 **AzerothCore**
 
@@ -104,10 +106,10 @@ You write something like "a wooded valley with a lake and a small village", and 
 | **2b Revisions and undo** **[impl]** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
 | **2c Water** **[impl]** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
 | **2d Buildings from the outside** **[impl]** | Any building can be placed on the ground. It is solid, scatters keep off it, and furniture can be chosen. | The buildings look right in the client, and routes lead around them. |
-| **2e Indoors** | Floors, stairs and doorways, then bridges. Things can stand on a building's floor. | A player can walk in and upstairs, and `find_route` gives the same way. |
+| **2e Indoors** (walking is **[impl]**) | Floors, stairs and doorways, then bridges. Things can stand on a building's floor. | A player can walk in and upstairs, and `find_route` gives the same way. |
 | **2f Underground** | Holes in the ground, for cellars, mines and caves. | A player can walk into a mine and a cellar, and `find_route` gives the same way. |
 
-2e is the hardest step: the walkability check knows only one ground height per spot, and buildings have several floors.
+Our answers for `MapgenHouses` were compared with AzerothCore's pathing data at 5,140 random floors (30 Dec 2026). Both reach 1,490 and neither reaches 3,206. Only we reach 175, of which 145 are narrow strips along walls and edges. Only AzerothCore reaches 269, of which 203 are in the shipwreck: it allows steps of up to 1.6 yards.
 
 ## Review app (after milestone 2)
 
@@ -146,6 +148,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 
 **Open questions**
 
+- [x] Do indoor routes work in the client? Yes, to the top of the guard tower and to the abbey's upper floor (the user, 30 Dec 2026).
 - [x] Do buildings stand at the right height in the client? Yes, all eight on the test map, one of them leaning and one on a hillside. A chosen furniture set shows, and furniture blocks players (the user, 30 Dec 2026).
 - [ ] Should there be deep sea that tires swimmers, to keep players from the edge of the map?
 - [x] Should 2c (water) come before 2b (undo)? Yes (the user, 29 Dec 2026).
@@ -162,13 +165,14 @@ The largest risk is quality: a map can pass every check and still look empty or 
 - Rust unit tests for the spec, ground, routes, models and DBC files.
 - `tools/test_check.py` and `tools/test_server.py` test the checker, the server's answers, buildings and undo.
 - `tools/check.py` and `tools/check_mpq.py` run on every build. Each new rule must also pass on stock maps, or the rule is wrong.
+- `tools/test_server.py` also walks 60 routes into buildings over the triangles in the game's files, with code of its own.
 - AzerothCore's extraction and pathing tools, as a second opinion on walkability.
 - In game: the user reports results.
 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (next), then 2f underground.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (grass and walking are built; things on floors and bridges are next), then 2f underground.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

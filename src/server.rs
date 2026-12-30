@@ -3,7 +3,10 @@
 //! Everything goes over stdout, so nothing here may print.
 
 use crate::{
-    ground::{Barrier, RUN_SPEED, SWIM, SWIM_SPEED, WALKABLE, flat_distance, tile_at},
+    ground::{
+        Barrier, Floor, Ground, RUN_SPEED, SWIM, SWIM_SPEED, State, WALKABLE, flat_distance,
+        tile_at,
+    },
     history::Difference,
     project::{Project, World},
     spec::{CHUNK, Feature, Liquid, MapSpec, Tile, asset_path, elwynn_forest, to_json},
@@ -45,8 +48,13 @@ such as scatter-7/8123.9044, that inspect shows and change_feature and remove_fe
 Grass grows by itself on textures that have it; find_assets shows which do.
 
 A building stands as high as Blizzard usually has it, on ground that has to be level: add a level \
-at least as wide first. A warning says where the ground doesn't fit. Routes lead around buildings, \
-because their insides aren't worked out yet.
+at least as wide first. A warning says where the ground doesn't fit. Routes lead through doorways \
+and up stairs. Cellars and mines can't be entered, because the ground has no holes yet.
+
+At a building, one spot can have several floors above each other. So a point is [x, y] for ground \
+level, which inside a building is its ground floor, or [x, y, z] for the floor nearest height z. \
+inspect lists the floors at a point, and the summary of a map says how much of each building can be \
+reached.
 
 Every change is kept as a revision, and calls in a row with the same label become one. So use one \
 label for everything that belongs together, and a new one for the next thing. list_revisions, \
@@ -177,18 +185,23 @@ struct Restore {
 #[serde(deny_unknown_fields)]
 struct Inspect {
     map: String,
-    /// Up to 50 [x, y] points.
-    points: Vec<[f64; 2]>,
+    /// Up to 50 points: [x, y] for ground level, or [x, y, z] for the floor
+    /// nearest height z.
+    #[schemars(inner(length(min = 2, max = 3)))]
+    points: Vec<Vec<f64>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct FindRoute {
     map: String,
-    /// [x, y] to start from.
-    from: [f64; 2],
-    /// [x, y] to reach.
-    to: [f64; 2],
+    /// Point to start from: [x, y] for ground level, or [x, y, z] for the floor
+    /// nearest height z.
+    #[schemars(length(min = 2, max = 3))]
+    from: Vec<f64>,
+    /// Point to reach, given the same way.
+    #[schemars(length(min = 2, max = 3))]
+    to: Vec<f64>,
     /// Whether the way may lead through water too deep to stand in. Default
     /// true; false asks for a way on foot.
     #[serde(default = "yes")]
@@ -224,6 +237,33 @@ struct ViewMap {
     center: Option<[f64; 2]>,
     /// Yards across the view. Default 200, or everything without a center.
     size: Option<f64>,
+    /// Only for walk: show the floors near this height instead of ground level.
+    level: Option<f64>,
+}
+
+/// A point from the agent, with the height of a floor if it gave one.
+#[derive(Clone, Copy)]
+struct Point {
+    x: f64,
+    y: f64,
+    z: Option<f64>,
+}
+
+impl Point {
+    fn new(values: &[f64]) -> Result<Self> {
+        match *values {
+            [x, y] => Ok(Self { x, y, z: None }),
+            [x, y, z] => Ok(Self { x, y, z: Some(z) }),
+            _ => anyhow::bail!("a point is [x, y] or [x, y, z], not {values:?}"),
+        }
+    }
+}
+
+impl std::fmt::Display for Point {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}, {}", self.x, self.y)?;
+        self.z.map_or(Ok(()), |z| write!(f, ", {z}"))
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -533,7 +573,8 @@ impl Server {
 
     #[tool(
         description = "Report what is at given points: height, slope, water, whether players can \
-                       walk or swim there, textures, which features shaped the ground, and objects nearby.",
+                       walk or swim there, the floors of a building, textures, which features shaped \
+                       the ground, and objects nearby.",
         annotations(read_only_hint = true)
     )]
     fn inspect(&self, Parameters(p): Parameters<Inspect>) -> Reply {
@@ -541,17 +582,18 @@ impl Server {
             ensure!((1..=50).contains(&p.points.len()), "give 1 to 50 points");
             let spec = project.load(&p.map)?;
             let world = project.world(&spec)?;
-            Ok(p.points
+            let reports: Result<Vec<String>> = p
+                .points
                 .iter()
-                .map(|q| point_report(&world, *q))
-                .collect::<Vec<_>>()
-                .join("\n"))
+                .map(|q| Ok(point_report(&world, Point::new(q)?)))
+                .collect();
+            Ok(reports?.join("\n"))
         })
     }
 
     #[tool(
         description = "Find the quickest way between two points, on foot and, unless swim is \
-                       false, swimming. If there is none, says where the best way through is \
+                       false, swimming. It goes into buildings and up stairs. If there is none, says where the best way through is \
                        blocked and by which features. Doesn't count on jumping or dropping down.",
         annotations(read_only_hint = true)
     )]
@@ -559,7 +601,7 @@ impl Server {
         self.run(|project| {
             let spec = project.load(&p.map)?;
             let world = project.world(&spec)?;
-            route_report(&world, p.from, p.to, p.swim)
+            route_report(&world, Point::new(&p.from)?, Point::new(&p.to)?, p.swim)
         })
     }
 
@@ -572,7 +614,7 @@ impl Server {
         self.run(|project| {
             let spec = project.load(&p.map)?;
             let world = project.world(&spec)?;
-            view(&world, p.show, p.center, p.size)
+            view(&world, p.show, p.center, p.size, p.level)
         })
     }
 
@@ -624,13 +666,14 @@ impl ServerHandler for Server {
     }
 }
 
-fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
+fn point_report(world: &World, point: Point) -> String {
+    let Point { x, y, .. } = point;
     let (Some(z), Some((slope, down))) = (world.ground.height(x, y), world.ground.slope(x, y))
     else {
-        return format!("{x}, {y}: not on the map\n");
+        return format!("{point}: not on the map\n");
     };
     let [a, b] = tile_at(x, y).unwrap_or_default();
-    let mut out = format!("{x}, {y} (tile {a},{b}): ground at {z:.2} yd, ");
+    let mut out = format!("{point} (tile {a},{b}): ground at {z:.2} yd, ");
     out += &if slope < 0.5 {
         "level".to_string()
     } else {
@@ -645,28 +688,9 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
             source.id
         );
     }
-    out += &match world.ground.blocker(x, y) {
-        Some(i) if world.ground.is_indoors(x, y) => format!(
-            "\n  inside {}, where routes don't go yet",
-            world.objects[i].id
-        ),
-        Some(i) => format!("\n  not walkable: {} is in the way", world.objects[i].id),
-        None => match world.ground.region(x, y) {
-            Some(r) if r > 0 => match water {
-                Some((depth, _)) if depth > SWIM => format!("\n  players swim here, region {r}"),
-                _ => format!("\n  walkable, region {r}"),
-            },
-            _ if world.ground.burns(x, y) => match water {
-                Some(_) => "\n  not walkable: lava".to_string(),
-                None => "\n  not walkable: within a yard of lava".to_string(),
-            },
-            _ if slope >= WALKABLE => {
-                format!("\n  not walkable: steeper than {WALKABLE:.0} degrees")
-            }
-            _ => format!(
-                "\n  not walkable: within a yard of ground steeper than {WALKABLE:.0} degrees"
-            ),
-        },
+    out += &match world.ground.floors_at(x, y) {
+        Some(floors) => floors_report(world, point, &floors),
+        None => ground_report(world, point, slope),
     };
     let textures: Vec<String> = world
         .terrain
@@ -709,35 +733,102 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
     out + "\n"
 }
 
-fn route_report(world: &World, from: [f64; 2], to: [f64; 2], swim: bool) -> Result<String> {
-    for [x, y] in [from, to] {
-        ensure!(
-            world.ground.region(x, y) != Some(0),
-            "{x}, {y} is not a place where players can be, so start or end somewhere else:\n{}",
-            point_report(world, [x, y])
-        );
+/// Whether players can be on open ground.
+fn ground_report(world: &World, Point { x, y, z }: Point, slope: f64) -> String {
+    let water = world.ground.depth(x, y);
+    let mut out = match world.ground.blocker(x, y) {
+        Some(i) => format!("\n  not walkable: {} is in the way", world.objects[i].id),
+        None => match world.ground.region(x, y) {
+            Some(r) if r > 0 => match water {
+                Some((depth, _)) if depth > SWIM => format!("\n  players swim here, region {r}"),
+                _ => format!("\n  walkable, region {r}"),
+            },
+            _ if world.ground.burns(x, y) => match water {
+                Some(_) => "\n  not walkable: lava".to_string(),
+                None => "\n  not walkable: within a yard of lava".to_string(),
+            },
+            _ if slope >= WALKABLE => {
+                format!("\n  not walkable: steeper than {WALKABLE:.0} degrees")
+            }
+            _ => format!(
+                "\n  not walkable: within a yard of ground steeper than {WALKABLE:.0} degrees"
+            ),
+        },
+    };
+    if let Err(why) = world.ground.spot(x, y, z) {
+        out += &format!("\n  {why}");
     }
+    out
+}
+
+/// Every place to stand at a point near a building.
+fn floors_report(world: &World, point: Point, floors: &[Floor]) -> String {
+    let mut out = String::new();
+    if floors.is_empty() {
+        out += "\n  not walkable";
+        if let Some(i) = world.ground.blocker(point.x, point.y) {
+            out += &format!(": {} is in the way", world.objects[i].id);
+        }
+        return out;
+    }
+    for floor in floors {
+        out += &match floor.owner {
+            Some(i) => format!("\n  floor of {} at {:.2} yd", world.objects[i].id, floor.z),
+            None => format!("\n  ground level at {:.2} yd", floor.z),
+        };
+        if floor.roofed {
+            out += ", under a roof";
+        }
+        out += &match floor.state {
+            State::Lava => ": not walkable, lava".to_string(),
+            _ if floor.region == 0 => ": no room to stand".to_string(),
+            _ if !floor.reached => ": players can't get there".to_string(),
+            State::Swim => format!(": players swim here, region {}", floor.region),
+            State::Tight => format!(
+                ": walkable, region {}, close to a wall or an edge",
+                floor.region
+            ),
+            State::Free => format!(": walkable, region {}", floor.region),
+        };
+    }
+    if let Some(z) = point.z
+        && let Err(why) = world.ground.spot(point.x, point.y, Some(z))
+    {
+        out += &format!("\n  {why}");
+    }
+    out
+}
+
+fn route_report(world: &World, from: Point, to: Point, swim: bool) -> Result<String> {
+    let spot = |point: Point| {
+        let spot = world.ground.spot(point.x, point.y, point.z);
+        let spot = spot.map_err(anyhow::Error::msg)?;
+        ensure!(
+            world.ground.region_of(spot) != 0,
+            "{point} is not a place where players can be, so start or end somewhere else:\n{}",
+            point_report(world, point)
+        );
+        Ok(spot)
+    };
     let route = world
         .ground
-        .route(from, to, swim)
+        .route(spot(from)?, spot(to)?, swim)
         .map_err(anyhow::Error::msg)?;
-    let straight = flat_distance(from, to);
+    let straight = flat_distance([from.x, from.y], [to.x, to.y]);
     if route.blocked.is_empty() {
         let points: Vec<String> = route
             .points
             .iter()
-            .map(|[x, y]| {
-                let z = world.ground.height(*x, *y).unwrap_or_default();
-                match world.ground.depth(*x, *y) {
-                    Some((depth, source)) if depth > SWIM => {
-                        format!(
-                            "  {x:.1}, {y:.1}, {:.1} swimming in {}",
-                            z + depth,
-                            source.id
-                        )
-                    }
-                    _ => format!("  {x:.1}, {y:.1}, {z:.1}"),
+            .map(|stop| {
+                let [x, y, z] = stop.at;
+                let mut line = format!("  {x:.1}, {y:.1}, {z:.1}");
+                if stop.swims {
+                    let source = world.ground.depth(x, y).map_or("water", |d| &d.1.id);
+                    line += &format!(" swimming in {source}");
+                } else if let Some(i) = stop.on {
+                    line += &format!(" on a floor of {}", world.objects[i].id);
                 }
+                line
             })
             .collect();
         let walked = route.yards - route.swum;
@@ -770,6 +861,9 @@ fn barrier_report(world: &World, b: &Barrier) -> String {
         "  from {fx:.1}, {fy:.1} to {tx:.1}, {ty:.1}: {:.0} yd",
         flat_distance(b.from, b.to) + crate::ground::CELL
     );
+    if let Some([before, after]) = b.heights {
+        out += &format!(", from height {before:.1} to {after:.1}");
+    }
     if b.steepest >= WALKABLE {
         out += &format!(", up to {:.0} degrees steep", b.steepest);
         let ids: Vec<&str> = world
@@ -794,7 +888,38 @@ fn barrier_report(world: &World, b: &Barrier) -> String {
 /// Characters across a view. For a single tile, four of them make a chunk.
 const COLUMNS: usize = 64;
 
-fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) -> Result<String> {
+/// What the walk view shows at a point.
+fn walk_mark(ground: &Ground, x: f64, y: f64, level: Option<f64>) -> char {
+    let region = match level {
+        Some(_) => match ground.spot(x, y, level) {
+            Ok(spot) => ground.region_of(spot),
+            Err(_) => return '.',
+        },
+        None => ground.region(x, y).unwrap_or(0),
+    };
+    match region {
+        0 if ground.blocker(x, y).is_some() => 'o',
+        0 if ground.burns(x, y) => '!',
+        0 if ground.floors_at(x, y).is_some() => 'o',
+        0 => '#',
+        r if !ground.regions[r as usize - 1].outside => 'x',
+        _ if level.is_none() && ground.depth(x, y).is_some_and(|d| d.0 > SWIM) => '~',
+        r @ 1..=9 => char::from(b'0' + r as u8),
+        _ => '+',
+    }
+}
+
+fn view(
+    world: &World,
+    show: Show,
+    center: Option<[f64; 2]>,
+    size: Option<f64>,
+    level: Option<f64>,
+) -> Result<String> {
+    ensure!(
+        level.is_none() || matches!(show, Show::Walk),
+        "level only goes with walk"
+    );
     // The box around all tiles: lowest and highest x and y.
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for tile in &world.spec.tiles {
@@ -849,14 +974,7 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
                     Some((_, source)) if source.liquid == Liquid::Lava => '!',
                     Some((depth, _)) => char::from(b'0' + depth.min(9.0) as u8),
                 },
-                Show::Walk => match (ground.region(x, y), ground.blocker(x, y)) {
-                    (_, Some(_)) => 'o',
-                    (Some(0), _) if ground.burns(x, y) => '!',
-                    (Some(1..), _) if ground.depth(x, y).is_some_and(|d| d.0 > SWIM) => '~',
-                    (Some(r @ 1..=9), _) => char::from(b'0' + r as u8),
-                    (Some(0), _) => '#',
-                    _ => '+',
-                },
+                Show::Walk => walk_mark(ground, x, y, level),
                 Show::Texture => {
                     let shares = world.terrain.textures(x, y);
                     let (top, _) = shares
@@ -917,8 +1035,16 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
         )?,
         Show::Walk => writeln!(
             out,
-            "1-9 walkable region, + smaller region, ~ swimming, # too steep, ! lava, o blocked by \
-             an object"
+            "{}1-9 walkable region, + smaller region, ~ swimming, # too steep, ! lava, o blocked by \
+             an object, x floor that players can't get to{}",
+            level.map_or(String::new(), |z| format!(
+                "Floors and ground near height {z}: "
+            )),
+            if level.is_some() {
+                ", . nothing at that height"
+            } else {
+                ""
+            }
         )?,
         Show::Water => writeln!(
             out,
