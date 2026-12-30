@@ -39,6 +39,7 @@ To use the server from Claude Code, put this in `.mcp.json` in this folder, with
 | `list_maps`, `get_map` | Show the maps, or one map's spec with a summary of its ground |
 | `create_map`, `change_map` | Start a map, or change its settings: tiles, base texture, light and so on |
 | `add_features`, `change_feature`, `remove_features` | Edit what is on the map, down to a single tree |
+| `list_revisions`, `compare`, `restore` | Show what changed and when, and go back |
 | `inspect` | Height, slope, water, textures, nearby objects and walkability at given points |
 | `find_route` | The way between two points, on foot or also swimming, or what blocks it |
 | `view_map` | The map as text: heights, walkable regions, water, textures or objects |
@@ -48,6 +49,16 @@ To use the server from Claude Code, put this in `.mcp.json` in this folder, with
 Positions are world coordinates in yards, as `.gps` shows them in game: x grows north, y grows west.
 
 Features apply in the order they are listed. Each has a permanent id, such as `hill-2`, that is never reused.
+
+### Revisions
+
+Every change to a map is kept as a revision. Each call that changes something carries a label, such as "add village", and calls in a row with the same label become one revision.
+
+- `compare` shows what differs between two revisions, with the values: settings, and features added, removed, changed or put in another order.
+- `restore` puts the map back to a revision and saves that as a new one, so it can be undone too. To undo the last change, restore the revision before it.
+- If you edit a map's file yourself, or get another version of it from git, that becomes a revision the next time a tool opens the map.
+
+The revisions are in `history/<map>/`, one file each with the whole spec. Git ignores that folder, so a fresh clone starts without history.
 
 ### Water
 
@@ -99,7 +110,7 @@ target/release/wow-mapgen extract "<client folder>" stock 'World\Maps\Azeroth\Az
 python3 tools/check.py stock Azeroth
 ```
 
-Two tests go with them. The first plants faults in a built map and makes sure `check.py` finds each one. The second makes a hilly, wooded map with water over MCP and compares the server's answers with the files:
+Two tests go with them. The first plants faults in a built map and makes sure `check.py` finds each one. The second makes a hilly, wooded map with water over MCP, compares the server's answers with the files, and undoes changes:
 
 ```bash
 python3 tools/test_check.py out/MapgenTest

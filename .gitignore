@@ -1,5 +1,6 @@
 /target
 /out
+/history
 __pycache__/
 /stock
 /.mcp.json

@@ -4,8 +4,9 @@
 
 use crate::{
     ground::{Barrier, RUN_SPEED, SWIM, SWIM_SPEED, WALKABLE, flat_distance, tile_at},
+    history::Difference,
     project::{Project, World},
-    spec::{CHUNK, Feature, Liquid, MapSpec, Tile, asset_path, elwynn_forest},
+    spec::{CHUNK, Feature, Liquid, MapSpec, Tile, asset_path, elwynn_forest, to_json},
 };
 use anyhow::{Context, Result, ensure};
 use indexmap::IndexMap;
@@ -43,6 +44,10 @@ A scatter is a forest or other group of models from one feature. Each thing in i
 such as scatter-7/8123.9044, that inspect shows and change_feature and remove_features accept. \
 Grass grows by itself on textures that have it; find_assets shows which do.
 
+Every change is kept as a revision, and calls in a row with the same label become one. So use one \
+label for everything that belongs together, and a new one for the next thing. list_revisions, \
+compare and restore show and undo changes.
+
 Water, ocean and lava fill the ground that is lower than their surface. Players wade through water \
 up to 1.5 yards deep, swim in deeper water and can't cross lava. The sea is always at height 0, so \
 a map with a coast needs its land above that.";
@@ -59,6 +64,9 @@ struct MapName {
 struct CreateMap {
     /// Folder name inside the client: letters and digits only. Can't change later.
     map: String,
+    /// What this is for, in a few words, such as "add village". Calls in a row
+    /// with the same label become one revision, so one restore undoes them all.
+    label: String,
     /// Map id. Must not be used by the client; 900 and up are free.
     id: u32,
     /// Name shown in game.
@@ -83,6 +91,9 @@ struct CreateMap {
 #[serde(deny_unknown_fields)]
 struct ChangeMap {
     map: String,
+    /// What this is for, in a few words, such as "add village". Calls in a row
+    /// with the same label become one revision, so one restore undoes them all.
+    label: String,
     id: Option<u32>,
     name: Option<String>,
     /// Replaces the whole list.
@@ -97,6 +108,9 @@ struct ChangeMap {
 #[serde(deny_unknown_fields)]
 struct AddFeatures {
     map: String,
+    /// What this is for, in a few words, such as "add village". Calls in a row
+    /// with the same label become one revision, so one restore undoes them all.
+    label: String,
     /// Added in this order, after what is already there.
     features: Vec<Feature>,
 }
@@ -105,6 +119,9 @@ struct AddFeatures {
 #[serde(deny_unknown_fields)]
 struct ChangeFeature {
     map: String,
+    /// What this is for, in a few words, such as "add village". Calls in a row
+    /// with the same label become one revision, so one restore undoes them all.
+    label: String,
     /// The feature's id, such as hill-3, or the id of one thing in a scatter,
     /// such as scatter-7/8123.9044.
     id: String,
@@ -118,8 +135,38 @@ struct ChangeFeature {
 #[serde(deny_unknown_fields)]
 struct RemoveFeatures {
     map: String,
+    /// What this is for, in a few words, such as "add village". Calls in a row
+    /// with the same label become one revision, so one restore undoes them all.
+    label: String,
     /// Ids of features, or of single things in a scatter.
     ids: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ListRevisions {
+    map: String,
+    /// Most revisions to list. Default 20.
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Compare {
+    map: String,
+    /// Number of the revision to start from.
+    from: u32,
+    /// Number of the revision to compare it with. The map as it is now if left
+    /// out.
+    to: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Restore {
+    map: String,
+    /// Number of the revision to go back to.
+    revision: u32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -215,12 +262,18 @@ impl Server {
 
     /// Loads a spec, changes it and saves it, all or nothing. The reply is
     /// what `change` returns plus a summary of the new map.
-    fn edit(&self, map: &str, change: impl FnOnce(&mut MapSpec) -> Result<String>) -> Reply {
+    fn edit(
+        &self,
+        map: &str,
+        label: &str,
+        change: impl FnOnce(&mut MapSpec) -> Result<String>,
+    ) -> Reply {
         self.run(|project| {
             let mut spec = project.load(map)?;
             let done = change(&mut spec)?;
-            project.save(map, &spec)?;
-            Ok(format!("{done}\n\n{}", project.world(&spec)?.summary()))
+            let revision = project.save(map, &spec, label)?;
+            let summary = project.world(&spec)?.summary();
+            Ok(format!("{done}\nThis is revision {revision}.\n\n{summary}"))
         })
     }
 }
@@ -235,7 +288,7 @@ impl Server {
         self.run(|project| {
             let mut out = String::new();
             for map in project.maps()? {
-                match project.load(&map) {
+                match project.read(&map) {
                     Ok(s) => writeln!(
                         out,
                         "{map}: {:?}, id {}, {} tile(s), {} feature(s)",
@@ -258,7 +311,7 @@ impl Server {
     #[tool(description = "Create a new, flat map. Add features to give it shape.")]
     fn create_map(&self, Parameters(p): Parameters<CreateMap>) -> Reply {
         self.run(|project| {
-            let spec = MapSpec {
+            let mut spec = MapSpec {
                 id: p.id,
                 name: p.name,
                 tiles: p.tiles,
@@ -269,9 +322,12 @@ impl Server {
                 last_feature: 0,
                 features: IndexMap::new(),
             };
-            project.create(&p.map, &spec)?;
+            let revision = project.create(&p.map, &mut spec, &p.label)?;
             let summary = project.world(&spec)?.summary();
-            Ok(format!("Created {}.\n\n{summary}", p.map))
+            Ok(format!(
+                "Created {}.\nThis is revision {revision}.\n\n{summary}",
+                p.map
+            ))
         })
     }
 
@@ -283,15 +339,14 @@ impl Server {
     fn get_map(&self, Parameters(p): Parameters<MapName>) -> Reply {
         self.run(|project| {
             let spec = project.load(&p.map)?;
-            let text = spec.to_json()?;
+            let text = to_json(&spec)?;
             Ok(format!("{text}\n\n{}", project.world(&spec)?.summary()))
         })
     }
 
     #[tool(description = "Change a map's settings. Fields left out stay as they are.")]
     fn change_map(&self, Parameters(p): Parameters<ChangeMap>) -> Reply {
-        self.edit(&p.map, |spec| {
-            let before = spec.clone();
+        self.edit(&p.map, &p.label, |spec| {
             fn set<T>(field: &mut T, value: Option<T>) {
                 if let Some(value) = value {
                     *field = value;
@@ -307,7 +362,6 @@ impl Server {
             set(&mut spec.base_height, p.base_height);
             set(&mut spec.light_from_map, p.light_from_map);
             set(&mut spec.area_id, p.area_id);
-            ensure!(*spec != before, "that changes nothing");
             Ok("Changed the map's settings.".into())
         })
     }
@@ -317,7 +371,7 @@ impl Server {
                        ids and a summary of the new ground."
     )]
     fn add_features(&self, Parameters(p): Parameters<AddFeatures>) -> Reply {
-        self.edit(&p.map, |spec| {
+        self.edit(&p.map, &p.label, |spec| {
             ensure!(!p.features.is_empty(), "no features given");
             let ids: Vec<String> = p.features.into_iter().map(|f| spec.add(f)).collect();
             Ok(format!("Added {}.", ids.join(", ")))
@@ -340,15 +394,16 @@ impl Server {
                 let after = after
                     .context("with that change it is no longer there")?
                     .remove(0);
-                project.save(&p.map, &spec)?;
+                let revision = project.save(&p.map, &spec, &p.label)?;
                 let world = project.world(&spec)?.summary();
                 Ok(format!(
-                    "Changed {}.\nbefore: {before}\nafter: {after}\n\n{world}",
+                    "Changed {}.\nbefore: {before}\nafter: {after}\nThis is revision \
+                     {revision}.\n\n{world}",
                     p.id
                 ))
             });
         }
-        self.edit(&p.map, |spec| {
+        self.edit(&p.map, &p.label, |spec| {
             let before = spec.features.get(&p.id).cloned();
             spec.change(&p.id, p.set)?;
             let before = serde_json::to_string(&before)?;
@@ -386,8 +441,87 @@ impl Server {
                 spec.remove(id)?;
                 write!(out, "\n{id}: {gone}")?;
             }
-            project.save(&p.map, &spec)?;
-            Ok(format!("{out}\n\n{}", project.world(&spec)?.summary()))
+            let revision = project.save(&p.map, &spec, &p.label)?;
+            let summary = project.world(&spec)?.summary();
+            Ok(format!("{out}\nThis is revision {revision}.\n\n{summary}"))
+        })
+    }
+
+    #[tool(
+        description = "List a map's revisions, newest first: number, time, label and what each \
+                       one changed.",
+        annotations(read_only_hint = true)
+    )]
+    fn list_revisions(&self, Parameters(p): Parameters<ListRevisions>) -> Reply {
+        self.run(|project| {
+            // Direct edits to the file belong in the list too.
+            project.load(&p.map)?;
+            let history = project.history(&p.map)?;
+            let numbers = history.numbers()?;
+            let count = p.limit.unwrap_or(20).clamp(1, numbers.len().max(1));
+            let mut out = String::new();
+            for i in (numbers.len() - count..numbers.len()).rev() {
+                let number = numbers[i];
+                let about = history.get(number).and_then(|revision| {
+                    let before = match i.checked_sub(1) {
+                        Some(before) => history.get(numbers[before])?,
+                        None => return Ok(format!("{}: the oldest", revision.title(number))),
+                    };
+                    let changes = Difference::between(&before.spec, &revision.spec)?;
+                    Ok(format!("{}: {}", revision.title(number), changes.brief()))
+                });
+                match about {
+                    Ok(about) => writeln!(out, "{about}")?,
+                    Err(e) => writeln!(out, "revision {number}: can't be compared: {e:#}")?,
+                }
+            }
+            let older = numbers.len() - count;
+            if older > 0 {
+                writeln!(out, "and {older} older; raise limit to see them")?;
+            }
+            Ok(out)
+        })
+    }
+
+    #[tool(
+        description = "Show what is different between two revisions of a map, or between one and \
+                       the map as it is now: settings, and features added, removed, changed or \
+                       put in another order, with their values.",
+        annotations(read_only_hint = true)
+    )]
+    fn compare(&self, Parameters(p): Parameters<Compare>) -> Reply {
+        self.run(|project| {
+            // After this, the newest revision is the map as it is now.
+            project.load(&p.map)?;
+            let history = project.history(&p.map)?;
+            let from = history.get(p.from)?;
+            let (number, to) = match p.to {
+                Some(to) => (to, history.get(to)?),
+                None => history.latest()?.context("the map has no revisions")?,
+            };
+            Ok(format!(
+                "From {} to {}:\n{}",
+                from.title(p.from),
+                to.title(number),
+                Difference::between(&from.spec, &to.spec)?.full()?
+            ))
+        })
+    }
+
+    #[tool(
+        description = "Put a map back to an earlier revision. That becomes a new revision and \
+                       nothing is lost, so this can be undone the same way. To undo the last \
+                       change, restore the revision before it."
+    )]
+    fn restore(&self, Parameters(p): Parameters<Restore>) -> Reply {
+        self.run(|project| {
+            let (spec, new, difference) = project.restore(&p.map, p.revision)?;
+            Ok(format!(
+                "Restored revision {}. This is revision {new}.\n{}\n\n{}",
+                p.revision,
+                difference.full()?,
+                project.world(&spec)?.summary()
+            ))
         })
     }
 

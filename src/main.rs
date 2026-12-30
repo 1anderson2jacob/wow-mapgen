@@ -3,6 +3,7 @@ mod client;
 mod dbc;
 mod grass;
 mod ground;
+mod history;
 mod model;
 mod project;
 mod scatter;

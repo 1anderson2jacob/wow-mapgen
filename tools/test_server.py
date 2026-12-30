@@ -350,6 +350,84 @@ def build(server, root):
     return Files(os.path.join(root, "out", MAP))
 
 
+def test_history(server, root, ids):
+    """Ends with the map as it was first built."""
+    path = os.path.join(root, "maps", MAP + ".json")
+
+    def spec():
+        with open(path) as f:
+            return json.load(f)
+
+    def write(new):
+        with open(path, "w") as f:
+            json.dump(new, f)
+
+    def revisions():
+        listed = server.ok("list_revisions", map=MAP)
+        return re.findall(r'^revision (\d+) \([\d-]+ [\d:]+, "(.*?)"\): (.*)$', listed, re.M)
+
+    def state(spec):
+        """Everything but the count of ids, in order."""
+        return json.dumps({k: v for k, v in spec.items() if k != "last_feature"})
+
+    listed = revisions()
+    expect([r[:2] for r in listed] == [("2", "tidy trees"), ("1", "lay out")],
+           "calls with the same label are one revision, and refused ones are none")
+    said = server.ok("compare", map=MAP, **{"from": 1})
+    keys = [i.split("/")[1] for i in ids[:3]]
+    expect(all(k in said for k in keys) and "Added" not in said and "Reordered" not in said,
+           "compare shows the 3 trees")
+
+    # Setting a list drops what it had, which is easy to do by mistake.
+    tidy = spec()
+    trees = ids[0].split("/")[0]
+    server.ok("change_feature", map=MAP, label="allow trees on the road", id=trees,
+              set={"allowed_on": ["level-15", "paint-12"]})
+    kept = spec()
+    server.ok("change_feature", map=MAP, label="allow trees on the river bed", id=trees,
+              set={"allowed_on": ["level-13"]})
+    said = server.ok("compare", map=MAP, **{"from": 3, "to": 4})
+    expect("allowed_on: lost level-15, paint-12; gained level-13" in said,
+           "compare shows what a list lost")
+    server.ok("restore", map=MAP, revision=3)
+    expect(spec() == kept, "restore brings it back")
+    server.ok("restore", map=MAP, revision=4)
+    expect(spec()["features"][trees]["allowed_on"] == ["level-13"], "and can be undone")
+    said, worked = server.call("restore", map=MAP, revision=4)
+    expect(not worked and "already the same" in said, "restore refuses to change nothing")
+    said, worked = server.call("restore", map=MAP, revision=99)
+    expect(not worked and "from 1 to 6" in said, "restore refuses a revision there isn't")
+
+    # Ids stay taken after going back, also when the file itself goes back.
+    hill = {"kind": "hill", "at": [0, 0], "height": 1, "radius": 20}
+    count = spec()["last_feature"]
+    server.ok("add_features", map=MAP, label="a hill", features=[hill])
+    server.ok("restore", map=MAP, revision=6)
+    said = server.ok("add_features", map=MAP, label="a hill", features=[hill])
+    expect(f"Added hill-{count + 2}." in said, "an id isn't used again after a restore")
+    write(tidy)
+    said = server.ok("add_features", map=MAP, label="a hill", features=[hill])
+    expect(f"Added hill-{count + 3}." in said, "nor after the file is replaced by an older one")
+    listed = revisions()
+    expect([r[1] for r in listed[:3]] == ["a hill", "the map file was edited directly", "a hill"],
+           "the replaced file has a revision of its own")
+
+    # Swap two features by hand.
+    swapped = spec()
+    order = list(swapped["features"].items())
+    order[1], order[2] = order[2], order[1]
+    write({**swapped, "features": dict(order)})
+    server.ok("get_map", map=MAP)
+    server.ok("get_map", map=MAP)
+    newest, older = revisions()[:2]
+    expect(newest[1] == "the map file was edited directly" and newest[2].startswith("reordered hill")
+           and older[1] == "a hill", "a changed order in the file is one revision")
+
+    server.ok("restore", map=MAP, revision=2)
+    expect(state(spec()) == state(tidy), "a restored map is the same, order included")
+    server.ok("restore", map=MAP, revision=1)
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
@@ -361,10 +439,10 @@ def main():
           else tempfile.TemporaryDirectory()) as root:
         os.symlink(os.path.dirname(os.path.abspath(__file__)), os.path.join(root, "tools"))
         server = Server(binary, client, root)
-        server.ok("create_map", map=MAP, id=901, name="Test", tiles=TILES, base_height=20,
-                  base_texture=GROUND + "elwynngrassbase.blp")
+        server.ok("create_map", map=MAP, label="lay out", id=901, name="Test", tiles=TILES,
+                  base_height=20, base_texture=GROUND + "elwynngrassbase.blp")
         added = features(rng)
-        summary = server.ok("add_features", map=MAP, features=added)
+        summary = server.ok("add_features", map=MAP, label="lay out", features=added)
         before = build(server, root)
         # These only read, so they can run at the same time, on servers of their own.
         with ThreadPoolExecutor() as pool:
@@ -391,8 +469,9 @@ def main():
             found = re.search(r"  0\.0 yd from (scatter\S+) \((\S+)\)", text)
             ids.append(found[1] if found and found[2] == model[0] else None)
         expect(None not in ids, "inspect finds 20 trees where the files have them")
-        server.ok("change_feature", map=MAP, id=ids[0], set={"at": [-200, 100], "scale": 2})
-        server.ok("remove_features", map=MAP, ids=ids[1:3])
+        server.ok("change_feature", map=MAP, label="tidy trees", id=ids[0],
+                  set={"at": [-200, 100], "scale": 2})
+        server.ok("remove_features", map=MAP, label="tidy trees", ids=ids[1:3])
         after = build(server, root)
         old, new = set(before.models.values()), set(after.models.values())
         moved = [(round(m[1], 1), round(m[2], 1), m[5]) for m in new - old]
@@ -407,14 +486,22 @@ def main():
              {"id": ids[4], "set": {"model": "world/none.m2"}}),
             ("the same tree twice", "remove_features", {"ids": [ids[3], ids[3]]}),
         ]:
-            expect(not server.call(tool, map=MAP, **arguments)[1], f"{tool} refuses {what}")
+            expect(not server.call(tool, map=MAP, label="bad", **arguments)[1], f"{tool} refuses {what}")
         # It has no _s file, so the client draws it bright green.
         green = GROUND + "elwynnrockbase.blp"
-        said, worked = server.call("add_features", map=MAP,
+        said, worked = server.call("add_features", map=MAP, label="bad",
                                    features=[{"kind": "paint", "texture": green}])
         expect(not worked and "_s file" in said, "add_features refuses a texture without shine")
         listed = server.ok("find_assets", kind="texture", words="elwynnrock")
         expect("elwynnrock2base.blp" in listed and green not in listed, "find_assets leaves it out")
+
+        test_history(server, root, ids)
+        again = build(server, root)
+        # The ids of scattered things in the files count on from the last feature's.
+        expect(sorted(again.models.values()) == sorted(before.models.values())
+               and again.heights == before.heights
+               and again.layers == before.layers and again.water == before.water,
+               "building the restored map gives the first build again")
     sys.exit(bool(failed))
 
 

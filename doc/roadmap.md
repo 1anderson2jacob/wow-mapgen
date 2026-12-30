@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 29, 2026 · updated after building 2c. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Dec 29, 2026 · updated after building 2b. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -18,6 +18,8 @@ An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human 
 - Write the map files directly instead of automating Noggit, whose scripts are brushes driven by the mouse. **[impl]**
 - Language: Rust, on `warcraft-rs` pinned to one commit. **[impl]**
 - The spec is the source of truth. Game files are always generated from it, never edited. **[impl]**
+- Changes are grouped into revisions by label: each call names the change it is part of, and calls in a row with the same label are one revision (the user, 29 Dec 2026). **[impl]**
+- The history stays out of git, so a fresh clone starts without one (the user, 29 Dec 2026). **[impl]**
 - Server core: AzerothCore.
 - Lighting is chosen per map, when making a real map (the user, 29 Dec 2026). Until then maps copy Eastern Kingdoms' light.
 - Choices such as the viewer are the user's: ask, don't settle them.
@@ -69,7 +71,7 @@ The original plan named six things to design in from the start, because adding t
 | Stable ids for every feature and placed object | **[impl]** for everything in the spec. Each scattered thing has one too, made from its place on a fixed grid. |
 | Provenance: which features shaped each spot | Partly. `inspect` and `find_route` work it out for ground height on request, but not for textures, and nothing is recorded per chunk. |
 | A seed per feature, so changing one doesn't reshuffle the others | **[impl]** for noise and scatters. |
-| Revisions with diff and undo | Not built (2b). Git is the only history. |
+| Revisions with diff and undo | **[impl]** for the spec. A diff names features and values, not the ground that changed. |
 | Overrides and locks: local tweaks, and approved areas later runs leave alone | Moving, changing or removing one thing in a scatter is **[impl]**. Locks come with the review app. |
 | Rebuilding only what changed, with a list of changed chunks | Not built. A wooded map of 16 tiles takes a few seconds to rebuild, so it can wait for bigger maps or the review app. |
 
@@ -82,7 +84,7 @@ You write something like "a wooded valley with a lake and a small village", and 
 | Step | What it adds | Done when |
 | --- | --- | --- |
 | **2a Forests and ground cover** **[impl]** | One spec entry fills an area with trees, rocks or bushes at a given density, keeping off roads and steep slopes. The client's own grass is turned on. | Hundreds of objects come from one entry. Moving or removing one tree leaves the rest in place. |
-| **2b Revisions and undo** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
+| **2b Revisions and undo** **[impl]** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
 | **2c Water** **[impl]** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
 | **2d Buildings** | WMO buildings, with their doors, floors and stairs. Bridges become possible. | A player can walk into a building the agent placed, and `find_route` gives the same way in. |
 
@@ -138,7 +140,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Testing**
 
 - Rust unit tests for the spec, ground, routes, models and DBC files.
-- `tools/test_check.py` and `tools/test_server.py` test the checker and the server's answers.
+- `tools/test_check.py` and `tools/test_server.py` test the checker, the server's answers and undo.
 - `tools/check.py` and `tools/check_mpq.py` run on every build. Each new rule must also pass on stock maps, or the rule is wrong.
 - AzerothCore's extraction and pathing tools, as a second opinion on walkability.
 - In game: the user reports results.
@@ -146,7 +148,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (next), 2d buildings.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings (next).
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

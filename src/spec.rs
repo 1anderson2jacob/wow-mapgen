@@ -13,7 +13,7 @@ use serde_json::{
     Map, Value,
     ser::{Formatter, PrettyFormatter},
 };
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, process};
 
 pub const TILE: f64 = 1600.0 / 3.0;
 pub const CHUNK: f64 = TILE / 16.0;
@@ -415,6 +415,22 @@ fn is_usual_slope(v: &f64) -> bool {
     *v == usual_slope()
 }
 
+/// Indented, but with every list on one line: they are all coordinates.
+pub fn to_json(value: &impl Serialize) -> Result<String> {
+    let mut out = Vec::new();
+    let mut writer = serde_json::Serializer::with_formatter(&mut out, Layout::default());
+    value.serialize(&mut writer)?;
+    Ok(String::from_utf8(out)?)
+}
+
+/// Writes a new file and moves it into place, so a crash can't leave half of one.
+pub fn write_whole(path: &Path, text: &str) -> Result<()> {
+    // Several servers may work on one project, so each has its own new file.
+    let new = path.with_extension(format!("{}.new", process::id()));
+    fs::write(&new, text).with_context(|| format!("writing {}", new.display()))?;
+    fs::rename(&new, path).with_context(|| format!("writing {}", path.display()))
+}
+
 /// The client accepts any case and both slashes, but the spec sticks to one
 /// form so that equal paths compare equal. Old `.mdx` names mean `.m2` files.
 pub fn asset_path(path: &str) -> String {
@@ -445,20 +461,14 @@ impl MapSpec {
         Ok(spec)
     }
 
-    /// Indented, but with every list on one line: they are all coordinates.
-    pub fn to_json(&self) -> Result<String> {
-        let mut out = Vec::new();
-        let mut writer = serde_json::Serializer::with_formatter(&mut out, Layout::default());
-        self.serialize(&mut writer)?;
-        Ok(String::from_utf8(out)?)
+    pub fn save(&self, path: &Path) -> Result<()> {
+        write_whole(path, &(to_json(self)? + "\n"))
     }
 
-    /// Writes a new file and moves it into place, so a crash can't leave half a spec.
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let text = self.to_json()? + "\n";
-        let new = path.with_extension("json.new");
-        fs::write(&new, text).with_context(|| format!("writing {}", new.display()))?;
-        fs::rename(&new, path).with_context(|| format!("writing {}", path.display()))
+    /// Whether two specs make the same map. Unlike `==`, this minds the order
+    /// of the features.
+    pub fn same(&self, other: &Self) -> bool {
+        self == other && self.features.keys().eq(other.features.keys())
     }
 
     /// Every texture and model the map uses.

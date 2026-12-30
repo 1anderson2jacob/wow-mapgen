@@ -1,4 +1,5 @@
-//! A project folder: specs in `maps/`, generated game files in `out/`.
+//! A project folder: specs in `maps/`, their revisions in `history/`, generated
+//! game files in `out/`.
 
 use crate::{
     adt,
@@ -6,6 +7,7 @@ use crate::{
     dbc,
     grass::Grass,
     ground::{Ground, SMALL, WALKABLE, tile_at},
+    history::{Difference, History, Revision, check_label},
     model::{Model, Placed},
     scatter::{self, Outcome, Things},
     spec::{Feature, Liquid, MapSpec, Tile, check_folder, number},
@@ -89,7 +91,34 @@ impl Project {
         Ok(names)
     }
 
+    pub fn history(&self, map: &str) -> Result<History> {
+        check_folder(map)?;
+        Ok(History::new(self.root.join("history").join(map)))
+    }
+
+    /// Opens a map to work on it. If its file isn't as the tools left it, the
+    /// history gets that as a revision first.
     pub fn load(&self, map: &str) -> Result<MapSpec> {
+        let mut spec = self.read(map)?;
+        let history = self.history(map)?;
+        let label = match history.latest()? {
+            Some((_, latest)) => {
+                // An older file, such as one from git, has an older number, and
+                // its next features would get ids that are taken.
+                spec.last_feature = spec.last_feature.max(latest.spec.last_feature);
+                if spec.same(&latest.spec) {
+                    return Ok(spec);
+                }
+                "the map file was edited directly"
+            }
+            None => "the map when its history began",
+        };
+        history.add(&Revision::new(label, false, &spec))?;
+        Ok(spec)
+    }
+
+    /// Reads a map as it is, without looking at its history.
+    pub fn read(&self, map: &str) -> Result<MapSpec> {
         let path = self.spec_path(map)?;
         if !path.exists() {
             bail!("there is no map {map}; maps: {}", self.maps()?.join(", "));
@@ -97,7 +126,9 @@ impl Project {
         MapSpec::load(&path)
     }
 
-    pub fn create(&mut self, map: &str, spec: &MapSpec) -> Result<()> {
+    /// Saves a new map and returns the number of its revision.
+    pub fn create(&mut self, map: &str, spec: &mut MapSpec, label: &str) -> Result<u32> {
+        let label = check_label(label)?;
         let path = self.spec_path(map)?;
         // The client ignores case, so Foo and foo would be the same map.
         let taken = self
@@ -108,14 +139,51 @@ impl Project {
             bail!("there already is a map {taken}");
         }
         self.check(map, spec)?;
+        // There may have been one before, whose file was deleted.
+        let history = self.history(map)?;
+        if let Some((_, latest)) = history.latest()? {
+            spec.last_feature = latest.spec.last_feature;
+        }
         fs::create_dir_all(path.parent().context("the spec has no folder")?)?;
-        spec.save(&path)
+        let number = history.add(&Revision::new(label, true, spec))?;
+        spec.save(&path)?;
+        Ok(number)
     }
 
-    /// Saves a changed spec, or leaves the old one alone if anything is wrong.
-    pub fn save(&mut self, map: &str, spec: &MapSpec) -> Result<()> {
+    /// Saves a changed spec and returns the number of its revision, or leaves
+    /// the old one alone if anything is wrong.
+    pub fn save(&mut self, map: &str, spec: &MapSpec, label: &str) -> Result<u32> {
+        let label = check_label(label)?;
         self.check(map, spec)?;
-        spec.save(&self.spec_path(map)?)
+        let history = self.history(map)?;
+        if let Some((number, latest)) = history.latest()?
+            && latest.spec.same(spec)
+        {
+            bail!("that changes nothing; the map is still at revision {number}");
+        }
+        let number = history.add_or_join(&Revision::new(label, true, spec))?;
+        spec.save(&self.spec_path(map)?)?;
+        Ok(number)
+    }
+
+    /// Puts a map back to an earlier revision, as a new one. Returns the map,
+    /// the new number and what changed.
+    pub fn restore(&mut self, map: &str, number: u32) -> Result<(MapSpec, u32, Difference)> {
+        let current = self.load(map)?;
+        let history = self.history(map)?;
+        let mut spec = history.get(number)?.spec;
+        // Ids given out since then stay taken.
+        spec.last_feature = current.last_feature;
+        ensure!(
+            !spec.same(&current),
+            "the map is already the same as revision {number}"
+        );
+        self.check(map, &spec)?;
+        let label = format!("restored revision {number}");
+        let new = history.add(&Revision::new(&label, false, &spec))?;
+        spec.save(&self.spec_path(map)?)?;
+        let difference = Difference::between(&current, &spec)?;
+        Ok((spec, new, difference))
     }
 
     fn check(&mut self, map: &str, spec: &MapSpec) -> Result<()> {
@@ -141,7 +209,7 @@ impl Project {
         }
         for other in self.maps()? {
             ensure!(
-                other == map || self.load(&other)?.id != spec.id,
+                other == map || self.read(&other)?.id != spec.id,
                 "map id {} belongs to {other}",
                 spec.id
             );
