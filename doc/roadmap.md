@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 29, 2026 · written after milestone 1. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Dec 29, 2026 · updated after building 2a. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -38,12 +38,16 @@ These took testing to find out, so don't assume otherwise without a new test.
 
 - A placed model's rotation counts counterclockwise from south. Each chunk lists every model whose bounding box touches it. This reproduces the lists for all 3,286 models on three stock tiles.
 - 4-bit texture layers are drawn over each other in order, and a chunk holds at most 4 textures.
-- Two stock Azeroth tiles hold 760 and 1,243 models. Our test tile holds one.
+- Two stock Azeroth tiles hold 760 and 1,243 models. The fullest stock tile holds 3,576. Our test tile holds 516.
+- Elwynn Forest has 7 to 9 trees per 100 x 100 yards and about as many bushes, in clumps, at scales of about 0.75 to 1.2. Trees stand at ground level up to about 25° and are sunk by a yard or more on steeper ground.
+- Grass: each texture layer names a row in `GroundEffectTexture.dbc`, and the chunk header (0x40, two bits per cell) says which layer counts in each of 8x8 cells. On stock tiles that is the layer that shows most, wherever one clearly does. No client table links textures to grass, so ours is counted from all stock maps.
+- The chunk header also has a bit per cell to turn grass off (0x50). Stock maps use it on about 2% of cells, mostly roads and rock. We don't set it.
 
 **AzerothCore**
 
 - Its pathing data allows slopes up to 60°, so creatures may cross some that players can't.
 - After any change to ground or objects, the server needs new files for that map as well as the client patch. Run `map_extractor` and `vmap4_extractor` on a client with the patch installed, then `vmap4_assembler`, then `mmaps_generator <map id> --config <mmaps-config.yaml>`. Copy the map's files from `maps`, `vmaps` and `mmaps` into the server's data folder.
+- A new map id also needs a row in the server's own `dbc/Map.dbc`. The client patch holds one map, so keep the rows of the others when adding it.
 - Don't use `apps/extractor/extractor.sh` for this: it deletes the existing data folders first.
 
 ## Foundations
@@ -52,12 +56,12 @@ The original plan named six things to design in from the start, because adding t
 
 | Foundation | Status |
 | --- | --- |
-| Stable ids for every feature and placed object | **[impl]** for everything in the spec. Forests need ids for each tree (2a). |
+| Stable ids for every feature and placed object | **[impl]** for everything in the spec. Each scattered thing has one too, made from its place on a fixed grid. |
 | Provenance: which features shaped each spot | Partly. `inspect` and `find_route` work it out for ground height on request, but not for textures, and nothing is recorded per chunk. |
-| A seed per feature, so changing one doesn't reshuffle the others | **[impl]** for noise, the only random feature so far. |
+| A seed per feature, so changing one doesn't reshuffle the others | **[impl]** for noise and scatters. |
 | Revisions with diff and undo | Not built (2b). Git is the only history. |
-| Overrides and locks: local tweaks, and approved areas later runs leave alone | Not built. Moving one tree in a forest (2a) is the first override. Locks come with the review app. |
-| Rebuilding only what changed, with a list of changed chunks | Not built. Five tiles take about 3 s to rebuild, so it can wait for bigger maps or the review app. |
+| Overrides and locks: local tweaks, and approved areas later runs leave alone | Moving, changing or removing one thing in a scatter is **[impl]**. Locks come with the review app. |
+| Rebuilding only what changed, with a list of changed chunks | Not built. A wooded map of 16 tiles takes a few seconds to rebuild, so it can wait for bigger maps or the review app. |
 
 ## Milestone 2: a small zone from a short description
 
@@ -67,9 +71,9 @@ You write something like "a wooded valley with a lake and a small village", and 
 
 | Step | What it adds | Done when |
 | --- | --- | --- |
-| **2a Forests and ground cover** | One spec entry fills an area with trees, rocks or bushes at a given density, keeping off roads and steep slopes. The client's own grass is turned on. | Hundreds of objects come from one entry. Moving or removing one tree leaves the rest in place. |
+| **2a Forests and ground cover** **[impl]** | One spec entry fills an area with trees, rocks or bushes at a given density, keeping off roads and steep slopes. The client's own grass is turned on. | Hundreds of objects come from one entry. Moving or removing one tree leaves the rest in place. |
 | **2b Revisions and undo** | Every change is a revision with a diff. A large change is one revision, so one undo reverses it. | Any earlier state can be compared and restored over MCP. |
-| **2c Water** | Lakes, rivers and coast. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
+| **2c Water** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
 | **2d Buildings** | WMO buildings, with their doors, floors and stairs. Bridges become possible. | A player can walk into a building the agent placed, and `find_route` gives the same way in. |
 
 2d is the hardest step: the walkability check knows only one ground height per spot, and buildings have several floors.
@@ -111,15 +115,19 @@ The largest risk is quality: a map can pass every check and still look empty or 
 
 **Open questions**
 
+- [ ] Should 2c (water) come before 2b (undo)? Claude suggested it after the volcano map, whose swamp is dry and whose lava is only painted ground.
+- [ ] Should a map have different sky, fog, zone names and music in different places? The whole map shares one of each today.
 - [ ] Web viewer or Noggit fork?
 - [ ] Does a "complete map" include creatures, NPCs and quests? They live in AzerothCore's database, not in the map files, so they would be separate work.
 - [ ] Should installing a map be one command or MCP tool? It takes many manual steps today (see Verified facts), and a run with no human needs it.
+- [x] Do forests and grass look right in the client? Yes, on both maps (29 Dec 2026).
 - [x] Does the 3.3.5a client load our files? Yes: ground, textures, light, collision and the patch all work (29 Dec 2026).
 - [x] Do server and agent agree on where players can walk? Yes: AzerothCore's pathing data gives the same two areas on the test map, within 1% in size.
 
 **Testing**
 
 - Rust unit tests for the spec, ground, routes, models and DBC files.
+- `tools/test_check.py` and `tools/test_server.py` test the checker and the server's answers.
 - `tools/check.py` and `tools/check_mpq.py` run on every build. Each new rule must also pass on stock maps, or the rule is wrong.
 - AzerothCore's extraction and pathing tools, as a second opinion on walkability.
 - In game: the user reports results.
@@ -127,7 +135,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (next), 2b revisions and undo, 2c water, 2d buildings.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (next), 2c water, 2d buildings.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

@@ -1,6 +1,7 @@
 //! Adds rows to the client's DBC tables (3.3.5a layouts, four-byte columns).
 
 use anyhow::{Context, Result, ensure};
+use std::collections::HashMap;
 
 const HEADER: usize = 20;
 const LOCALES: usize = 16;
@@ -103,6 +104,46 @@ pub fn add_map(map_dbc: &[u8], id: u32, directory: &str, name: &str) -> Result<V
 pub fn maps(map_dbc: &[u8]) -> Result<Vec<(u32, String)>> {
     let dbc = Dbc::parse(map_dbc, 66).context("Map.dbc")?;
     Ok(dbc.rows.iter().map(|r| (r[0], dbc.string(r[5]))).collect())
+}
+
+/// What the client does with a texture layer that names this ground effect.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct GroundEffect {
+    /// File names of the models that grow on it, without folder or ending.
+    pub models: Vec<String>,
+    /// The columns after the models: how often each appears, how densely, and
+    /// the kind of ground for footsteps.
+    rest: Vec<u32>,
+}
+
+/// Every ground effect by id, from `GroundEffectTexture.dbc` and
+/// `GroundEffectDoodad.dbc`.
+pub fn ground_effects(effects: &[u8], doodads: &[u8]) -> Result<HashMap<u32, GroundEffect>> {
+    let effects = Dbc::parse(effects, 11).context("GroundEffectTexture.dbc")?;
+    let doodads = Dbc::parse(doodads, 3).context("GroundEffectDoodad.dbc")?;
+    let names: HashMap<u32, String> = doodads
+        .rows
+        .iter()
+        .map(|r| {
+            let file = doodads.string(r[1]);
+            let stem = file
+                .rsplit_once('.')
+                .map_or(file.as_str(), |(stem, _)| stem);
+            (r[0], stem.to_lowercase())
+        })
+        .collect();
+    let effect = |r: &Vec<u32>| {
+        // With a density of 0, nothing grows whatever the models are.
+        let used = if r[9] > 0 { &r[1..5] } else { &[] };
+        let mut models: Vec<String> = used.iter().filter_map(|d| names.get(d).cloned()).collect();
+        models.sort_unstable();
+        models.dedup();
+        GroundEffect {
+            models,
+            rest: r[5..].to_vec(),
+        }
+    };
+    Ok(effects.rows.iter().map(|r| (r[0], effect(r))).collect())
 }
 
 /// Whether a `Light.dbc` row covers a whole map: its position is 0, 0, 0.

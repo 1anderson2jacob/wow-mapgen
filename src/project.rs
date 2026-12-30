@@ -4,9 +4,11 @@ use crate::{
     adt,
     client::Client,
     dbc,
-    ground::{Ground, SMALL, WALKABLE},
+    grass::Grass,
+    ground::{Ground, SMALL, WALKABLE, tile_at},
     model::{Model, Placed},
-    spec::{Feature, MapSpec, check_folder, number},
+    scatter::{self, Outcome, Things},
+    spec::{Feature, MapSpec, Tile, check_folder, number},
     terrain::Terrain,
     wdl, wdt,
 };
@@ -17,6 +19,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    thread,
 };
 use wow_mpq::ArchiveBuilder;
 
@@ -25,6 +28,8 @@ use wow_mpq::ArchiveBuilder;
 const PATCH: &str = "patch-enUS-4.MPQ";
 /// Sector size is 512 << 3 = 4096 bytes, as in the stock archives.
 const PATCH_BLOCK_SIZE: u16 = 3;
+/// Models on the fullest tile in Blizzard's own maps.
+const STOCK_MOST: usize = 3576;
 const MAP_DBC: &str = "DBFilesClient\\Map.dbc";
 const LIGHT_DBC: &str = "DBFilesClient\\Light.dbc";
 
@@ -32,6 +37,7 @@ pub struct Project {
     root: PathBuf,
     client: Client,
     models: HashMap<String, Model>,
+    grass: Grass,
     assets: Vec<String>,
 }
 
@@ -40,7 +46,10 @@ pub struct World<'a> {
     pub spec: &'a MapSpec,
     pub terrain: Terrain<'a>,
     pub ground: Ground,
+    /// Objects first, then what the scatters place.
     pub objects: Vec<Placed<'a>>,
+    pub scatters: Vec<Outcome>,
+    pub grass: &'a Grass,
     /// Things that are allowed but probably not intended.
     pub warnings: Vec<String>,
 }
@@ -48,9 +57,11 @@ pub struct World<'a> {
 impl Project {
     pub fn open(client: &Path, root: &Path) -> Result<Self> {
         ensure!(root.is_dir(), "{} is not a folder", root.display());
+        let mut client = Client::open(client, "enUS")?;
         Ok(Self {
             root: root.to_path_buf(),
-            client: Client::open(client, "enUS")?,
+            grass: Grass::load(&mut client)?,
+            client,
             models: HashMap::new(),
             assets: vec![],
         })
@@ -146,12 +157,36 @@ impl Project {
     }
 
     pub fn world<'a>(&'a mut self, spec: &'a MapSpec) -> Result<World<'a>> {
+        let mut world = self.place(spec)?;
+        world.ground.finish(&world.objects);
+        Ok(world)
+    }
+
+    /// Describes things on the map, objects or scattered, by their ids.
+    pub fn things(&mut self, spec: &MapSpec, ids: &[&str]) -> Result<Vec<String>> {
+        let world = self.place(spec)?;
+        ids.iter()
+            .map(|id| {
+                let found = world.objects.iter().find(|o| o.id == *id);
+                let o = found.with_context(|| {
+                    format!("there is no {id} on the map; inspect shows the ids of what is")
+                })?;
+                Ok(format!(
+                    "{} at {:.1}, {:.1}, {:.1}, facing {:.0}, scale {:.2}",
+                    o.path, o.at[0], o.at[1], o.at[2], o.facing, o.scale
+                ))
+            })
+            .collect()
+    }
+
+    /// The ground and everything on it, without where players can walk.
+    fn place<'a>(&'a mut self, spec: &'a MapSpec) -> Result<World<'a>> {
         for asset in spec.assets() {
             if asset.ends_with(".m2") {
                 self.load_model(asset)?;
             }
         }
-        let mut ground = Ground::new(spec);
+        let ground = Ground::new(spec);
         let mut objects = vec![];
         let mut warnings = vec![];
         for (id, feature) in &spec.features {
@@ -169,7 +204,8 @@ impl Project {
                 ));
             }
             objects.push(Placed {
-                id,
+                id: id.clone(),
+                unique: number(id),
                 path: &o.model,
                 model: &self.models[&o.model],
                 at: [x, y, z + o.raise],
@@ -177,12 +213,53 @@ impl Project {
                 scale: o.scale,
             });
         }
-        ground.finish(&objects);
+        let mut scatters = vec![];
+        let by_hand = objects.len();
+        let mut things = Things {
+            grown: objects.clone(),
+            placed: objects,
+        };
+        for (id, feature) in &spec.features {
+            let Feature::Scatter(s) = feature else {
+                continue;
+            };
+            let outcome = scatter::place(
+                spec,
+                id,
+                s,
+                &ground,
+                &self.models,
+                &mut things,
+                &mut warnings,
+            );
+            scatters.push(outcome);
+        }
+        let mut objects = things.placed;
+        // The numbers of features are taken, so the rest count on from there.
+        for (thing, unique) in objects[by_hand..].iter_mut().zip(spec.last_feature + 1..) {
+            thing.unique = unique;
+        }
+        let mut per_tile: HashMap<Tile, usize> = HashMap::new();
+        for tile in objects.iter().filter_map(|o| tile_at(o.at[0], o.at[1])) {
+            *per_tile.entry(tile).or_default() += 1;
+        }
+        for tile in &spec.tiles {
+            let count = per_tile.get(tile).copied().unwrap_or(0);
+            if count > STOCK_MOST {
+                warnings.push(format!(
+                    "tile {},{} has {count} models, more than any tile in Blizzard's own maps \
+                     ({STOCK_MOST}), so the game may run slowly there",
+                    tile[0], tile[1]
+                ));
+            }
+        }
         Ok(World {
             spec,
             terrain: Terrain::new(spec),
             ground,
             objects,
+            scatters,
+            grass: &self.grass,
             warnings,
         })
     }
@@ -215,8 +292,19 @@ impl Project {
             ),
         ];
         let mut warnings = world.warnings;
-        for &[x, y] in &spec.tiles {
-            let adt = adt::build(&spec, &world.objects, [x, y])?;
+        let adts: Vec<Result<adt::Adt>> = thread::scope(|scope| {
+            let build = |tile| adt::build(&spec, &world.objects, world.grass, tile);
+            let work: Vec<_> = spec
+                .tiles
+                .iter()
+                .map(|tile| scope.spawn(move || build(*tile)))
+                .collect();
+            work.into_iter()
+                .map(|w| w.join().expect("building a tile panicked"))
+                .collect()
+        });
+        for (&[x, y], adt) in spec.tiles.iter().zip(adts) {
+            let adt = adt?;
             for (texture, chunks) in adt.dropped {
                 warnings.push(format!(
                     "tile {x},{y}: {texture} is left out of {chunks} chunk(s), because a chunk \
@@ -308,7 +396,11 @@ impl Project {
         let mut lines = vec![];
         for name in found.into_iter().take(limit) {
             if kind == "texture" {
-                lines.push(name);
+                let grass = match self.grass.models(&name) {
+                    [] => "nothing grows on it".to_string(),
+                    models => format!("grows {}", models.join(", ")),
+                };
+                lines.push(format!("{name} ({grass})"));
                 continue;
             }
             // Some old models can't be read; still list them, but say so.
@@ -400,6 +492,29 @@ impl World<'_> {
                 regions.len() - total
             );
         }
+        for s in &self.scatters {
+            let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+            let models: Vec<String> = s
+                .models
+                .iter()
+                .map(|(m, n)| format!("{n} {}", file(m)))
+                .collect();
+            out += &format!("{}: {} things ({})", s.id, s.count(), models.join(", "));
+            let mut empty = vec![];
+            if s.steep > 0 {
+                empty.push(format!("{} on steep ground", s.steep));
+            }
+            let (main, rest) = s.kept_off.split_at(s.kept_off.len().min(5));
+            empty.extend(main.iter().map(|(id, n)| format!("{n} by {id}")));
+            if !rest.is_empty() {
+                let sum: usize = rest.iter().map(|(_, n)| n).sum();
+                empty.push(format!("{sum} by {} others", rest.len()));
+            }
+            if !empty.is_empty() {
+                out += &format!("; spots left empty: {}", empty.join(", "));
+            }
+            out += "\n";
+        }
         for warning in &self.warnings {
             out += &format!("WARNING {warning}\n");
         }
@@ -414,10 +529,7 @@ impl World<'_> {
             .map(|o| (o, (o.at[0] - x).hypot(o.at[1] - y)))
             .filter(|(_, d)| *d <= radius)
             .collect();
-        out.sort_by(|a, b| {
-            a.1.total_cmp(&b.1)
-                .then(number(a.0.id).cmp(&number(b.0.id)))
-        });
+        out.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.unique.cmp(&b.0.unique)));
         out
     }
 }

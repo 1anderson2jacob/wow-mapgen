@@ -6,7 +6,7 @@
   "base_texture": "tileset/elwynn/elwynngrassbase.blp",
   "light_from_map": 0,
   "area_id": 12,
-  "last_feature": 6,
+  "last_feature": 11,
   "features": {
     "noise-1": {
       "kind": "noise",
@@ -46,6 +46,71 @@
       "points": [[-896.0, 265.0, -0.2], [-928.0, 265.0, 12.0], [-938.0, 265.0, 12.0], [-968.0, 265.0, 1.2]],
       "width": 16.0,
       "edge": 40.0
+    },
+    "paint-7": {
+      "kind": "paint",
+      "note": "Path through the pass",
+      "texture": "tileset/elwynn/elwynncobblestonebase.blp",
+      "points": [[-600.0, 265.0], [-783.0, 300.0], [-896.0, 265.0], [-968.0, 265.0], [-1060.0, 265.0]],
+      "width": 7.0,
+      "edge": 3.0
+    },
+    "paint-8": {
+      "kind": "paint",
+      "note": "Flower meadow south of the ridge, left open by the forest",
+      "texture": "tileset/elwynn/elwynnflowerbase.blp",
+      "area": [[-990.0, 540.0], [-990.0, 340.0], [-1070.0, 340.0], [-1070.0, 540.0]],
+      "edge": 15.0
+    },
+    "scatter-9": {
+      "kind": "scatter",
+      "note": "Boulders. Before the trees, so that trees keep off them",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/cliffrocks/elwynncliffrock01.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/cliffrocks/elwynncliffrock02.m2"
+      }],
+      "density": 1.0,
+      "spacing": 25.0,
+      "scale": [0.4, 1.0],
+      "max_slope": 40.0,
+      "seed": 9
+    },
+    "scatter-10": {
+      "kind": "scatter",
+      "note": "Forest on everything but the meadow",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy01.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy02.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy04.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreemid01.m2",
+        "share": 2.0
+      }],
+      "area": [[-520.0, 545.0], [-520.0, -10.0], [-1080.0, -10.0], [-1080.0, 320.0], [-975.0, 320.0], [-975.0, 545.0]],
+      "edge": 15.0,
+      "density": 10.0,
+      "spacing": 5.0,
+      "seed": 10,
+      "changes": {
+        "8849.8409": {
+          "note": "Moved to the edge of the path, to show that one tree can be",
+          "at": [-640.0, 262.0]
+        }
+      },
+      "removed": ["8886.8383"]
+    },
+    "scatter-11": {
+      "kind": "scatter",
+      "note": "Undergrowth",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/bush/elwynnbush09.m2"
+      }],
+      "density": 10.0,
+      "spacing": 2.0,
+      "seed": 11
     }
   }
 }

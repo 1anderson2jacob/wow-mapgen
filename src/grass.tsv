@@ -1,0 +1,745 @@
+tileset/aerie peaks/aeriepeaksgrasshighlight.blp	366
+tileset/aerie peaks/aeriepeaksgravelneedlesbase.blp	1083
+tileset/aerie peaks/aeriepeaksrockbase.blp	344
+tileset/aerie peaks/aeriepeaksrockroadbase.blp	378
+tileset/aerie peaks/aeriepeaksrockymudbase.blp	374
+tileset/aerie peaks/aeriepeaksscrubbrushbase.blp	1786
+tileset/aerie peaks/aeriepeakstrolltile.blp	6245
+tileset/aerie peaks/aeriepeakswebs.blp	1794
+tileset/alteracmtns/alteraccropbase.blp	1807
+tileset/alteracmtns/alteracdirtbase.blp	3558
+tileset/alteracmtns/alteracdirtbase02.blp	1783
+tileset/alteracmtns/alteracgrassbase.blp	7535
+tileset/alteracmtns/alteracgrassbase2.blp	339
+tileset/alteracmtns/alteracgrasshighlight02.blp	370
+tileset/alteracmtns/alteracgrasshighlight03.blp	1744
+tileset/alteracmtns/alteracrockbase.blp	2085
+tileset/alteracmtns/alteracrockhighlight.blp	2617
+tileset/alteracmtns/alteracrockroadbase.blp	2094
+tileset/alteracmtns/alteracrubblebase.blp	1806
+tileset/araithihighlands/arathihighlandscityfloor.blp	2920
+tileset/araithihighlands/arathihighlandscropbase.blp	1836
+tileset/araithihighlands/arathihighlandsdirt.blp	1779
+tileset/araithihighlands/arathihighlandsgrassbase.blp	382
+tileset/araithihighlands/arathihighlandsgrasshighlight.blp	391
+tileset/araithihighlands/arathihighlandsrockbase.blp	3054
+tileset/araithihighlands/arathihighlandsrubblebase.blp	389
+tileset/ashenvale/alpha3ashenvaleroots.blp	2883
+tileset/ashenvale/ashenvaledirt.blp	3139
+tileset/ashenvale/ashenvaleferns.blp	11861
+tileset/ashenvale/ashenvalegreencrack.blp	2633
+tileset/ashenvale/ashenvaleroad.blp	3736
+tileset/ashenvale/ashenvalerock.blp	2885
+tileset/ashenvale/ashenvaleroots.blp	35498
+tileset/ashenvale/ashenvalesand.blp	2624
+tileset/ashenvale/ashenvaleshore.blp	2625
+tileset/ashzara/ashzarabeachrockpink.blp	3043
+tileset/ashzara/ashzarabeachrockpurplebarnacle.blp	3046
+tileset/ashzara/ashzarabeachrocksolidblue.blp	3047
+tileset/ashzara/ashzaradirt.blp	3440
+tileset/ashzara/ashzaragrass.blp	3444
+tileset/ashzara/ashzaragrasshighlight.blp	3445
+tileset/ashzara/ashzaragrassleafdirt.blp	11520
+tileset/ashzara/ashzaraleaf.blp	3788
+tileset/ashzara/ashzararoad.blp	4154
+tileset/ashzara/ashzaraseaweed.blp	6608
+tileset/barrens/barrensbasebush.blp	648
+tileset/barrens/barrensbasedirt.blp	647
+tileset/barrens/barrensbasegrass.blp	1936
+tileset/barrens/barrensbasegrassdead.blp	5750
+tileset/barrens/barrensbasegrassgrey.blp	1935
+tileset/barrens/barrensroad01.blp	658
+tileset/barrens/barrensrock01.blp	1946
+tileset/barrens/barrensrocklighter.blp	1978
+tileset/burningstepps/burningsteppsash01.blp	440
+tileset/burningstepps/burningsteppsashcracks.blp	3079
+tileset/burningstepps/burningsteppsbrick01.blp	7444
+tileset/burningstepps/burningsteppscharcoal01.blp	3464
+tileset/burningstepps/burningsteppslava01.blp	44307
+tileset/burningstepps/burningsteppslava03.blp	41568
+tileset/burningstepps/burningsteppslavatest02.blp	3698
+tileset/burningstepps/burningsteppslavatest03.blp	5137
+tileset/burningstepps/burningsteppsrock01.blp	3463
+tileset/burningstepps/burningsteppsrock02.blp	4421
+tileset/burningstepps/burningsteppsrock03.blp	556
+tileset/burningstepps/burningsteppsspireroad01.blp	2560
+tileset/darkshore/darkshorebarnacle.blp	34175
+tileset/darkshore/darkshoredirt.blp	1540
+tileset/darkshore/darkshoregrass.blp	1537
+tileset/darkshore/darkshoregrassleaf.blp	1538
+tileset/darkshore/darkshoremossgrass.blp	1531
+tileset/darkshore/darkshoreroad.blp	2849
+tileset/darkshore/darkshorerock.blp	1530
+tileset/darkshore/darkshorerocklighter.blp	3045
+tileset/darkshore/darkshoresand.blp	3791
+tileset/darkshore/darkshoresand3.blp	18477
+tileset/darkshore/darkshoresandrocks.blp	22929
+tileset/darkshore/darkshoresandwaves.blp	35535
+tileset/deadwind pass/deadwindpassdirt.blp	888
+tileset/deadwind pass/deadwindpassrockbase.blp	2606
+tileset/deadwind pass/deadwindpassshale.blp	2609
+tileset/deadwind pass/deadwindpassweb.blp	8948
+tileset/deadwind pass/deadwindpassweeds.blp	7789
+tileset/desolace/desolacecracks.blp	3036
+tileset/desolace/desolacedirtfootprints.blp	3035
+tileset/desolace/desolacegrass01.blp	3136
+tileset/desolace/desolacemudsolid.blp	3037
+tileset/desolace/desolacerock01.blp	3034
+tileset/desolace/desolacerockblood.blp	37083
+tileset/desolace/desolacerockhighlight.blp	2503
+tileset/desolace/desolacesand01.blp	3033
+tileset/durotar/durotardirt.blp	1949
+tileset/durotar/durotardirtsmooth.blp	1972
+tileset/durotar/durotarroad.blp	1974
+tileset/durotar/durotarrock.blp	1973
+tileset/duskwallow marsh/duskwallowbrush.blp	1131
+tileset/duskwallow marsh/duskwallowdirt.blp	1080
+tileset/duskwallow marsh/duskwallowmoss.blp	1075
+tileset/duskwallow marsh/duskwallowmuck.blp	1078
+tileset/duskwallow marsh/duskwallowrock.blp	1079
+tileset/duskwallow marsh/duskwallowrockcracked.blp	6609
+tileset/duskwallow marsh/duskwallowrocklighter.blp	6622
+tileset/duskwallow marsh/duskwallowsand.blp	1173
+tileset/duskwallow marsh/duskwallowstoneroad.blp	660
+tileset/duskwallow marsh/duskwallowvines.blp	3090
+tileset/duskwood/duskwoodcobblestone.blp	521
+tileset/duskwood/duskwoodcobblestone2.blp	716
+tileset/duskwood/duskwoodcrop.blp	5637
+tileset/duskwood/duskwoodcrop2.blp	2218
+tileset/duskwood/duskwooddirt.blp	582
+tileset/duskwood/duskwooddirt2.blp	1479
+tileset/duskwood/duskwoodgrassbase.blp	525
+tileset/duskwood/duskwoodgrassbase02.blp	580
+tileset/duskwood/duskwoodgrassthorns.blp	40196
+tileset/duskwood/duskwoodrock.blp	591
+tileset/duskwood/duskwoodrockbase.blp	2634
+tileset/duskwood/duskwoodrockgravel.blp	1017
+tileset/elwynn/elwynncobblestonebase.blp	502
+tileset/elwynn/elwynncobblestonedock.blp	40099
+tileset/elwynn/elwynncobblestonedockdirt.blp	40100
+tileset/elwynn/elwynncrop92.blp	40161
+tileset/elwynn/elwynndirtbase.blp	1161
+tileset/elwynn/elwynndirtbase2.blp	1106
+tileset/elwynn/elwynnflowerbase.blp	507
+tileset/elwynn/elwynngrassbase.blp	505
+tileset/elwynn/elwynnrock2base.blp	585
+tileset/elwynn/elwynnrockbasetest2.blp	993
+tileset/emeralddream/dreamforestcreep.blp	6519
+tileset/emeralddream/dreamforestdarkgrass.blp	6520
+tileset/emeralddream/dreamforestmoss.blp	40851
+tileset/emeralddream/dreamforestpath.blp	6517
+tileset/emeralddream/dreamgrass01.blp	6307
+tileset/emeralddream/dreamgrass02.blp	6308
+tileset/emeralddream/dreamgrass03.blp	6309
+tileset/emeralddream/dreamrock02.blp	6518
+tileset/emeralddream/dreamsand02.blp	6310
+tileset/expansion01/bladesedge/bladesedgebrush.blp	24191
+tileset/expansion01/bladesedge/bladesedgecracks_base.blp	22874
+tileset/expansion01/bladesedge/bladesedgecracks_light.blp	22869
+tileset/expansion01/bladesedge/bladesedgedirt01.blp	22862
+tileset/expansion01/bladesedge/bladesedgedirt02.blp	22871
+tileset/expansion01/bladesedge/bladesedgeelfroad.blp	25053
+tileset/expansion01/bladesedge/bladesedgerock_base.blp	22850
+tileset/expansion01/bladesedge/bladesedgerock_light.blp	22868
+tileset/expansion01/bloodmyst/bloodmyst_dirtdark.blp	23506
+tileset/expansion01/bloodmyst/bloodmyst_dirtroad.blp	24111
+tileset/expansion01/bloodmyst/bloodmyst_flower.blp	24470
+tileset/expansion01/bloodmyst/bloodmyst_grass01.blp	22935
+tileset/expansion01/bloodmyst/bloodmyst_grass02.blp	23507
+tileset/expansion01/bloodmyst/bloodmyst_grassdirt.blp	22936
+tileset/expansion01/bloodmyst/bloodmyst_road.blp	24310
+tileset/expansion01/bloodmyst/bloodmyst_roadsatyr.blp	24311
+tileset/expansion01/bloodmyst/bloodmystpurple01.blp	41498
+tileset/expansion01/bloodmyst/bloodmystred01.blp	23935
+tileset/expansion01/bonewastes/bonewastesbones.blp	22812
+tileset/expansion01/bonewastes/bonewastesdirtbase.blp	22796
+tileset/expansion01/bonewastes/bonewastesdirtcracked02.blp	22798
+tileset/expansion01/bonewastes/bonewastesdirtcracked03.blp	22825
+tileset/expansion01/bonewastes/bonewastesdirthighlight.blp	22803
+tileset/expansion01/bonewastes/bonewastesdirtholes.blp	22797
+tileset/expansion01/bonewastes/bonewastesdirtshadow.blp	18184
+tileset/expansion01/bonewastes/bonewastesmoss.blp	22792
+tileset/expansion01/bonewastes/bonewastesroad.blp	18479
+tileset/expansion01/bonewastes/bonewastesrockbase.blp	22806
+tileset/expansion01/bonewastes/bonewastesrockjagged.blp	32110
+tileset/expansion01/bonewastes/bonewastesstonetiles.blp	22802
+tileset/expansion01/eversong/eversongdirt02.blp	21658
+tileset/expansion01/eversong/eversongflowers01.blp	21742
+tileset/expansion01/eversong/eversonggrass02.blp	21687
+tileset/expansion01/eversong/eversonggrass06.blp	33178
+tileset/expansion01/eversong/eversonggrasshighligh01.blp	33104
+tileset/expansion01/eversong/eversongrock02.blp	21662
+tileset/expansion01/eversong/eversongrockhighlight01.blp	21659
+tileset/expansion01/eversong/swathbones.blp	22529
+tileset/expansion01/eversong/swathjaggedrock.blp	21744
+tileset/expansion01/eversong/swathmud.blp	22252
+tileset/expansion01/eversong/swathroundrock.blp	22253
+tileset/expansion01/ghostlands/ghostlandscreep01.blp	31212
+tileset/expansion01/ghostlands/ghostlandsdirt02.blp	22227
+tileset/expansion01/ghostlands/ghostlandsgrass02.blp	22234
+tileset/expansion01/ghostlands/ghostlandspath01.blp	22242
+tileset/expansion01/ghostlands/ghostlandsrock01.blp	21900
+tileset/expansion01/ghostlands/ghostlandsroots01.blp	28048
+tileset/expansion01/ghostlands/ghostlandsspores01.blp	22272
+tileset/expansion01/nagrand/nagrandbasedirt.blp	22765
+tileset/expansion01/nagrand/nagrandbasegrass03.blp	23807
+tileset/expansion01/nagrand/nagrandbasegrasshighlight03.blp	22768
+tileset/expansion01/nagrand/nagrandchasmdirtbase.blp	22771
+tileset/expansion01/nagrand/nagrandchasmrockbase.blp	23282
+tileset/expansion01/nagrand/nagrandroad02.blp	23808
+tileset/expansion01/nagrand/nagrandrockcracked.blp	22772
+tileset/expansion01/nagrand/nagrandrocksolid.blp	22770
+tileset/expansion01/nagrand/nagrandrocksolidhighlight.blp	22886
+tileset/expansion01/nagrand/nagrandsanddetail.blp	23280
+tileset/expansion01/netherstorm/netherstormdirt01.blp	26150
+tileset/expansion01/netherstorm/netherstormdirt02.blp	25976
+tileset/expansion01/netherstorm/netherstormroad01.blp	26149
+tileset/expansion01/netherstorm/netherstormrock01.blp	25978
+tileset/expansion01/netherstorm/netherstormrock02.blp	25977
+tileset/expansion01/netherstorm/netherstormrocklava.blp	35693
+tileset/expansion01/portallegion/legiondarkrock.blp	36193
+tileset/expansion01/portallegion/legionenergyrift.blp	25192
+tileset/expansion01/portallegion/legionlightmottledrock.blp	25498
+tileset/expansion01/portallegion/legionlightrock.blp	41821
+tileset/expansion01/shadowmoonvalley/shadowoutlanddirt02.blp	25403
+tileset/expansion01/shadowmoonvalley/shadowoutlandlava01.blp	25428
+tileset/expansion01/shadowmoonvalley/shadowoutlandlava02.blp	26077
+tileset/expansion01/shadowmoonvalley/shadowoutlandrock02.blp	41823
+tileset/expansion01/silvermyst/silvermystbown02.blp	22924
+tileset/expansion01/silvermyst/silvermystbown03.blp	22925
+tileset/expansion01/silvermyst/silvermystdirt01.blp	22923
+tileset/expansion01/silvermyst/silvermystdirtroad.blp	23767
+tileset/expansion01/silvermyst/silvermystleaf03.blp	23344
+tileset/expansion01/silvermyst/silvermystroad.blp	23566
+tileset/expansion01/silvermyst/silvermystrock01.blp	24055
+tileset/expansion01/terokkar/terokkarforest_crystal.blp	22805
+tileset/expansion01/terokkar/terokkarforest_dirt.blp	22795
+tileset/expansion01/terokkar/terokkarforest_grassbase.blp	22781
+tileset/expansion01/terokkar/terokkarforest_grassrough.blp	22780
+tileset/expansion01/terokkar/terokkarforest_road.blp	24972
+tileset/expansion01/terokkar/terokkarforest_roadbrown.blp	25150
+tileset/expansion01/terokkar/terokkarforest_rock.blp	22778
+tileset/expansion01/terokkar/terokkarforest_roots.blp	22804
+tileset/expansion01/zangarmarsh/zangarmarshbush02.blp	23356
+tileset/expansion01/zangarmarsh/zangarmarshbush02dry.blp	25350
+tileset/expansion01/zangarmarsh/zangarmarshdirtbase.blp	22837
+tileset/expansion01/zangarmarsh/zangarmarshdirtbase2.blp	22789
+tileset/expansion01/zangarmarsh/zangarmarshdirtbase2dry.blp	25349
+tileset/expansion01/zangarmarsh/zangarmarshdirtbase4.blp	23355
+tileset/expansion01/zangarmarsh/zangarmarshdirthighlight01.blp	22847
+tileset/expansion01/zangarmarsh/zangarmarshdirthighlight02.blp	24711
+tileset/expansion01/zangarmarsh/zangarmarshdirthighlight02dry.blp	25348
+tileset/expansion01/zangarmarsh/zangarmarshdirthighlight05.blp	25547
+tileset/expansion01/zangarmarsh/zangarmarshdirthighlight07.blp	23354
+tileset/expansion01/zangarmarsh/zangarmarshglow01.blp	23358
+tileset/expansion01/zangarmarsh/zangarmarshglowred.blp	24952
+tileset/expansion01/zangarmarsh/zangarmarshmoss01.blp	25070
+tileset/expansion01/zangarmarsh/zangarmarshmossey01.blp	24750
+tileset/expansion01/zangarmarsh/zangarmarshroad02.blp	24712
+tileset/expansion01/zangarmarsh/zangarmarshrockbase01.blp	23353
+tileset/expansion01/zangarmarsh/zangarmarshrockbase02.blp	24925
+tileset/expansion02/boreantundra/bt_bushyb.blp	33136
+tileset/expansion02/boreantundra/bt_campsnowa.blp	34373
+tileset/expansion02/boreantundra/bt_cobblestonesa.blp	33417
+tileset/expansion02/boreantundra/bt_coldarrarockb.blp	33092
+tileset/expansion02/boreantundra/bt_coldarrarockd.blp	32791
+tileset/expansion02/boreantundra/bt_coldarrarocke.blp	18520
+tileset/expansion02/boreantundra/bt_coldarrarockf.blp	32871
+tileset/expansion02/boreantundra/bt_coldarrarocki.blp	35658
+tileset/expansion02/boreantundra/bt_coldarrasnowa.blp	33910
+tileset/expansion02/boreantundra/bt_coldarrasnowb.blp	18521
+tileset/expansion02/boreantundra/bt_coldarrasnowyrocka.blp	18676
+tileset/expansion02/boreantundra/bt_cropa.blp	33470
+tileset/expansion02/boreantundra/bt_cropb.blp	33491
+tileset/expansion02/boreantundra/bt_darkrocka.blp	18480
+tileset/expansion02/boreantundra/bt_darkrockc.blp	18188
+tileset/expansion02/boreantundra/bt_grounda.blp	31353
+tileset/expansion02/boreantundra/bt_mineralb.blp	31757
+tileset/expansion02/boreantundra/bt_mineralcrackb.blp	31758
+tileset/expansion02/boreantundra/bt_mineralpoola.blp	33717
+tileset/expansion02/boreantundra/bt_mineralpoolc.blp	18353
+tileset/expansion02/boreantundra/bt_mineralpoolj.blp	33796
+tileset/expansion02/boreantundra/bt_mossyb.blp	31354
+tileset/expansion02/boreantundra/bt_mossyc.blp	32270
+tileset/expansion02/boreantundra/bt_orangeslimea.blp	35641
+tileset/expansion02/boreantundra/bt_orangeslimeb.blp	36955
+tileset/expansion02/boreantundra/bt_patha.blp	32138
+tileset/expansion02/boreantundra/bt_roada.blp	18190
+tileset/expansion02/boreantundra/bt_roadb.blp	31950
+tileset/expansion02/boreantundra/bt_rockd.blp	32146
+tileset/expansion02/boreantundra/bt_rockf.blp	18593
+tileset/expansion02/boreantundra/bt_rootsa.blp	18525
+tileset/expansion02/boreantundra/bt_sanda.blp	31355
+tileset/expansion02/boreantundra/bt_sandb.blp	31360
+tileset/expansion02/boreantundra/bt_sandc.blp	40945
+tileset/expansion02/boreantundra/bt_sandd.blp	32266
+tileset/expansion02/boreantundra/bt_sande.blp	18293
+tileset/expansion02/boreantundra/bt_shrubbyb.blp	32733
+tileset/expansion02/boreantundra/bt_snowmossa.blp	31733
+tileset/expansion02/boreantundra/bt_stonya.blp	41832
+tileset/expansion02/dragonblight/db_dirtb.blp	33779
+tileset/expansion02/dragonblight/db_dirtc.blp	44707
+tileset/expansion02/dragonblight/db_flagstonesa.blp	34059
+tileset/expansion02/dragonblight/db_frozenbonesb.blp	33757
+tileset/expansion02/dragonblight/db_patha.blp	34071
+tileset/expansion02/dragonblight/db_scarletroad01.blp	37084
+tileset/expansion02/dragonblight/db_scourgefloor01.blp	33758
+tileset/expansion02/dragonblight/db_scourgefloor02.blp	33759
+tileset/expansion02/dragonblight/db_titanroada.blp	37156
+tileset/expansion02/dragonblight/db_titanroade.blp	44549
+tileset/expansion02/dragonblight/db_titanroadj.blp	37059
+tileset/expansion02/dragonblight/db_titanroadk.blp	37060
+tileset/expansion02/dragonblight/db_titanroadl.blp	37061
+tileset/expansion02/dragonblight/db_titanroadn.blp	42292
+tileset/expansion02/dragonblight/db_titanroado.blp	42288
+tileset/expansion02/dragonblight/db_titanroadp.blp	42291
+tileset/expansion02/dragonblight/db_titanroadq.blp	44367
+tileset/expansion02/dragonblight/db_titanroadr.blp	44546
+tileset/expansion02/dragonblight/db_titanroads.blp	44547
+tileset/expansion02/dragonblight/db_titanroadt.blp	44545
+tileset/expansion02/dragonblight/db_titanroadu.blp	44548
+tileset/expansion02/dragonblight/dragonblightbluegreenicea.blp	31671
+tileset/expansion02/dragonblight/dragonblightdriftsa.blp	35889
+tileset/expansion02/dragonblight/dragonblightdriftsb.blp	33059
+tileset/expansion02/dragonblight/dragonblightfreshlumpysnow.blp	31651
+tileset/expansion02/dragonblight/dragonblightgrassysnowdriftsb.blp	33065
+tileset/expansion02/dragonblight/dragonblightgravelygrounda.blp	33061
+tileset/expansion02/dragonblight/dragonblightgravelysnowa.blp	33693
+tileset/expansion02/dragonblight/dragonblighticeblue.blp	18665
+tileset/expansion02/dragonblight/dragonblightmeltyicea.blp	31653
+tileset/expansion02/dragonblight/dragonblightpackicea.blp	31645
+tileset/expansion02/dragonblight/dragonblightpackiceb.blp	31514
+tileset/expansion02/dragonblight/dragonblightpatchyicea.blp	36327
+tileset/expansion02/dragonblight/dragonblightrockbasea.blp	31952
+tileset/expansion02/dragonblight/dragonblightrockbaseb.blp	36816
+tileset/expansion02/dragonblight/dragonblightrockbasec.blp	33073
+tileset/expansion02/dragonblight/dragonblightsnowscrapeb.blp	18526
+tileset/expansion02/dragonblight/dragonblightsnowygrassc.blp	33066
+tileset/expansion02/dragonblight/dragonblightstonesnow.blp	33056
+tileset/expansion02/dragonblight/dragonblightstonetiles.blp	33087
+tileset/expansion02/dragonblight/dragonblightstonetilessnow.blp	33090
+tileset/expansion02/dragonblight/icec_floorskull.blp	18592
+tileset/expansion02/dragonblight/icec_floorskull_brick.blp	18591
+tileset/expansion02/dragonblight/ig_darkrocka.blp	18505
+tileset/expansion02/dragonblight/ig_rockjaggeda.blp	18518
+tileset/expansion02/dragonblight/northrendrockbase.blp	31046
+tileset/expansion02/dragonblight/northrendrocksnowscrape.blp	18196
+tileset/expansion02/dragonblight/northrendrocksnowscraperock.blp	33072
+tileset/expansion02/dragonblight/su_flagstonesa.blp	41210
+tileset/expansion02/grizzlyhills/gh_blurpleflowerfield.blp	38125
+tileset/expansion02/grizzlyhills/gh_bushya.blp	36934
+tileset/expansion02/grizzlyhills/gh_dirta.blp	33202
+tileset/expansion02/grizzlyhills/gh_dirtb.blp	33690
+tileset/expansion02/grizzlyhills/gh_dirtc.blp	36621
+tileset/expansion02/grizzlyhills/gh_dirtd.blp	32893
+tileset/expansion02/grizzlyhills/gh_flowers1.blp	38995
+tileset/expansion02/grizzlyhills/gh_flowers2.blp	39036
+tileset/expansion02/grizzlyhills/gh_flowers3.blp	36936
+tileset/expansion02/grizzlyhills/gh_flowers5.blp	36774
+tileset/expansion02/grizzlyhills/gh_flowers6.blp	35934
+tileset/expansion02/grizzlyhills/gh_flowers7.blp	35935
+tileset/expansion02/grizzlyhills/gh_grassyb.blp	41166
+tileset/expansion02/grizzlyhills/gh_irondwarf_road01.blp	33576
+tileset/expansion02/grizzlyhills/gh_logroada.blp	32894
+tileset/expansion02/grizzlyhills/gh_logroadb.blp	36878
+tileset/expansion02/grizzlyhills/gh_mossyrocka.blp	32895
+tileset/expansion02/grizzlyhills/gh_pebblya.blp	34580
+tileset/expansion02/grizzlyhills/gh_pebblyb.blp	18180
+tileset/expansion02/grizzlyhills/gh_pebblyc.blp	32904
+tileset/expansion02/grizzlyhills/gh_pineneedlesd.blp	36622
+tileset/expansion02/grizzlyhills/gh_redishflowerfield.blp	38922
+tileset/expansion02/grizzlyhills/gh_rockyb.blp	35440
+tileset/expansion02/grizzlyhills/gh_sawdust1.blp	34030
+tileset/expansion02/grizzlyhills/gh_shrubbya.blp	32732
+tileset/expansion02/grizzlyhills/gh_shrubbye.blp	32734
+tileset/expansion02/grizzlyhills/gh_shrubbyf.blp	33691
+tileset/expansion02/grizzlyhills/gh_shrubbyg.blp	32731
+tileset/expansion02/grizzlyhills/gh_shrubbyi.blp	32730
+tileset/expansion02/grizzlyhills/gh_shrubbyj.blp	36933
+tileset/expansion02/grizzlyhills/gh_stonyc.blp	41159
+tileset/expansion02/grizzlyhills/gh_waterrocksa.blp	41123
+tileset/expansion02/grizzlyhills/gh_waterrocksb.blp	32650
+tileset/expansion02/grizzlyhills/gh_waterrocksc.blp	18186
+tileset/expansion02/grizzlyhills/gh_waterrocksd.blp	18523
+tileset/expansion02/grizzlyhills/gh_yellowflowerfield.blp	36619
+tileset/expansion02/grizzlyhills/gh_yellowflowerfield2.blp	36618
+tileset/expansion02/howlingfjord/hf_dirtd.blp	31131
+tileset/expansion02/howlingfjord/hf_dirtf.blp	31238
+tileset/expansion02/howlingfjord/hf_embersa.blp	18530
+tileset/expansion02/howlingfjord/hf_smoothrocka.blp	31318
+tileset/expansion02/howlingfjord/hf_soota.blp	31738
+tileset/expansion02/howlingfjord/hf_sootb.blp	41190
+tileset/expansion02/howlingfjord/hfjords_bushyb.blp	32745
+tileset/expansion02/howlingfjord/hfjords_bushyc.blp	36894
+tileset/expansion02/howlingfjord/hfjords_bushyd.blp	31237
+tileset/expansion02/howlingfjord/hfjords_bushysnowb.blp	32269
+tileset/expansion02/howlingfjord/hfjords_dirta.blp	36967
+tileset/expansion02/howlingfjord/hfjords_dirtb.blp	31036
+tileset/expansion02/howlingfjord/hfjords_dirtc.blp	31033
+tileset/expansion02/howlingfjord/hfjords_dirtd.blp	36964
+tileset/expansion02/howlingfjord/hfjords_dirte.blp	31130
+tileset/expansion02/howlingfjord/hfjords_grassya.blp	39751
+tileset/expansion02/howlingfjord/hfjords_grassyb.blp	31042
+tileset/expansion02/howlingfjord/hfjords_grassyd.blp	39746
+tileset/expansion02/howlingfjord/hfjords_grassyf.blp	31134
+tileset/expansion02/howlingfjord/hfjords_grassymossa.blp	31690
+tileset/expansion02/howlingfjord/hfjords_ivyb.blp	31050
+tileset/expansion02/howlingfjord/hfjords_mossyb.blp	31214
+tileset/expansion02/howlingfjord/hfjords_mossyd.blp	31053
+tileset/expansion02/howlingfjord/hfjords_rocka.blp	32833
+tileset/expansion02/howlingfjord/hfjords_rockb.blp	18478
+tileset/expansion02/howlingfjord/hfjords_rockd.blp	31330
+tileset/expansion02/howlingfjord/hfjords_rubblebasea.blp	32744
+tileset/expansion02/howlingfjord/hfjords_rubblebasec.blp	31132
+tileset/expansion02/howlingfjord/hfjords_shorea.blp	31990
+tileset/expansion02/howlingfjord/hfjords_shorec.blp	18514
+tileset/expansion02/howlingfjord/hfjords_shored.blp	31177
+tileset/expansion02/icecrown/ic_vrykul_paverrubblea.blp	18572
+tileset/expansion02/icecrown/ic_vrykul_paverrubbleb.blp	18575
+tileset/expansion02/icecrown/ig_dirtyicea.blp	19862
+tileset/expansion02/icecrown/ig_dirtyiceb.blp	36917
+tileset/expansion02/icecrown/ig_dirtyicec.blp	18594
+tileset/expansion02/icecrown/ig_dirtyiced.blp	18570
+tileset/expansion02/icecrown/ig_dirtysnowd.blp	37356
+tileset/expansion02/icecrown/ig_dirtysnowe.blp	37986
+tileset/expansion02/icecrown/ig_frozenbonesa.blp	18517
+tileset/expansion02/icecrown/ig_frozenbonesb.blp	37022
+tileset/expansion02/icecrown/ig_frozenbonesc.blp	37021
+tileset/expansion02/icecrown/ig_frozenbonesd.blp	37020
+tileset/expansion02/icecrown/ig_grayiceb.blp	18583
+tileset/expansion02/icecrown/ig_greenicea.blp	36805
+tileset/expansion02/icecrown/ig_greeniced.blp	18664
+tileset/expansion02/icecrown/ig_hardsnowa.blp	37985
+tileset/expansion02/icecrown/ig_hardsnowb.blp	18608
+tileset/expansion02/icecrown/ig_rocka.blp	18177
+tileset/expansion02/icecrown/ig_rockb.blp	39043
+tileset/expansion02/icecrown/ig_rockd.blp	43768
+tileset/expansion02/icecrown/ig_vrykul_paverb.blp	18516
+tileset/expansion02/lakewintergrasp/lw_titanroadb.blp	41221
+tileset/expansion02/lakewintergrasp/wg_titanplaza01.blp	41810
+tileset/expansion02/lakewintergrasp/wg_titanroad01.blp	40733
+tileset/expansion02/sholazarbasin/sb_deadleavesa.blp	34643
+tileset/expansion02/sholazarbasin/sb_deadleavesb.blp	34644
+tileset/expansion02/sholazarbasin/sb_debrisa.blp	34967
+tileset/expansion02/sholazarbasin/sb_ivyb.blp	39094
+tileset/expansion02/sholazarbasin/sb_ivyf.blp	43647
+tileset/expansion02/sholazarbasin/sb_ivyg.blp	43648
+tileset/expansion02/sholazarbasin/sb_mossya.blp	34968
+tileset/expansion02/sholazarbasin/sb_mossyb.blp	34966
+tileset/expansion02/sholazarbasin/sb_mossyd.blp	34583
+tileset/expansion02/sholazarbasin/sb_patha.blp	40842
+tileset/expansion02/sholazarbasin/sb_rockyc.blp	34585
+tileset/expansion02/sholazarbasin/sb_rockye.blp	34586
+tileset/expansion02/sholazarbasin/sb_rockyf.blp	35667
+tileset/expansion02/sholazarbasin/sb_rootsa.blp	34962
+tileset/expansion02/sholazarbasin/sb_rootsb.blp	35433
+tileset/expansion02/sholazarbasin/sb_sanda.blp	34590
+tileset/expansion02/sholazarbasin/sb_sandb.blp	35839
+tileset/expansion02/sholazarbasin/sb_soila.blp	18194
+tileset/expansion02/sholazarbasin/sb_soilc.blp	18564
+tileset/expansion02/sholazarbasin/sb_treebarka.blp	36113
+tileset/expansion02/sholazarbasin/sb_underbrusha.blp	18569
+tileset/expansion02/sholazarbasin/sb_underbrushb.blp	34939
+tileset/expansion02/sholazarbasin/sb_underwatera.blp	33119
+tileset/expansion02/sholazarbasin/sb_underwaterb.blp	18519
+tileset/expansion02/sholazarbasin/sb_underwaterc.blp	35946
+tileset/expansion02/sholazarbasin/sh_bugs.blp	35478
+tileset/expansion02/stormpeaks/sp_crystalsongbushesa.blp	37136
+tileset/expansion02/stormpeaks/sp_crystalsongbushesc.blp	39592
+tileset/expansion02/stormpeaks/sp_crystalsongdirtc.blp	37137
+tileset/expansion02/stormpeaks/sp_crystalsonggrassa.blp	39784
+tileset/expansion02/stormpeaks/sp_crystalsonggrassc.blp	39785
+tileset/expansion02/stormpeaks/sp_crystalsonggrassd.blp	39591
+tileset/expansion02/stormpeaks/sp_crystalsongleafdead.blp	39959
+tileset/expansion02/stormpeaks/sp_crystalsongrockc.blp	37361
+tileset/expansion02/stormpeaks/sp_crystalsongrocki.blp	37138
+tileset/expansion02/stormpeaks/sp_crystalsongrockj.blp	38093
+tileset/expansion02/stormpeaks/sp_crystalsongrockm.blp	39958
+tileset/expansion02/stormpeaks/sp_crystalsongrockn.blp	39957
+tileset/expansion02/stormpeaks/sp_crystalsongrootsa.blp	37133
+tileset/expansion02/stormpeaks/sp_hardsnowa.blp	38538
+tileset/expansion02/stormpeaks/sp_hardsnowd.blp	39109
+tileset/expansion02/stormpeaks/sp_icea.blp	39110
+tileset/expansion02/stormpeaks/sp_iceb.blp	40608
+tileset/expansion02/stormpeaks/sp_rockbasea.blp	36114
+tileset/expansion02/stormpeaks/sp_rockscrapea.blp	17883
+tileset/expansion02/stormpeaks/sp_snowa.blp	37085
+tileset/expansion02/stormpeaks/sp_snowpatha.blp	39227
+tileset/expansion02/stormpeaks/sp_snowpathd.blp	37913
+tileset/expansion02/zuldrak/zd_dirta.blp	36945
+tileset/expansion02/zuldrak/zd_dirtb.blp	36961
+tileset/expansion02/zuldrak/zd_flagstonese.blp	36971
+tileset/expansion02/zuldrak/zd_flagstonesh.blp	33750
+tileset/expansion02/zuldrak/zd_flagstonesi.blp	36948
+tileset/expansion02/zuldrak/zd_flagstonesj.blp	36954
+tileset/expansion02/zuldrak/zd_flagstonesk.blp	36953
+tileset/expansion02/zuldrak/zd_flagstonesl.blp	36960
+tileset/expansion02/zuldrak/zd_flagstonesn.blp	39792
+tileset/expansion02/zuldrak/zd_flagstonesp.blp	36980
+tileset/expansion02/zuldrak/zd_goldengrassa.blp	36950
+tileset/expansion02/zuldrak/zd_goldengrassb.blp	36966
+tileset/expansion02/zuldrak/zd_gravelygrounda.blp	38753
+tileset/expansion02/zuldrak/zd_gravelymuda.blp	38754
+tileset/expansion02/zuldrak/zd_hardsnowa.blp	36991
+tileset/expansion02/zuldrak/zd_hardsnowb.blp	36839
+tileset/expansion02/zuldrak/zd_hardsnowc.blp	39205
+tileset/expansion02/zuldrak/zd_hardsnowd.blp	32176
+tileset/expansion02/zuldrak/zd_hardsnowe.blp	18522
+tileset/expansion02/zuldrak/zd_hardsnowf.blp	36972
+tileset/expansion02/zuldrak/zd_lakeiceb.blp	36959
+tileset/expansion02/zuldrak/zd_lakeicec.blp	36238
+tileset/expansion02/zuldrak/zd_lakeiced.blp	36597
+tileset/expansion02/zuldrak/zd_muda.blp	36963
+tileset/expansion02/zuldrak/zd_patha.blp	36979
+tileset/expansion02/zuldrak/zd_pineneedlesa.blp	36947
+tileset/expansion02/zuldrak/zd_pineneedlesb.blp	36992
+tileset/expansion02/zuldrak/zd_plaza_tilea.blp	37973
+tileset/expansion02/zuldrak/zd_plaza_tileb.blp	37975
+tileset/expansion02/zuldrak/zd_plaza_tilec.blp	37974
+tileset/expansion02/zuldrak/zd_rocka.blp	36957
+tileset/expansion02/zuldrak/zd_rockb.blp	36135
+tileset/expansion02/zuldrak/zd_rockd.blp	18524
+tileset/expansion02/zuldrak/zd_rockg.blp	33291
+tileset/expansion02/zuldrak/zd_shrubbyb.blp	36946
+tileset/expansion02/zuldrak/zd_underwaterc.blp	39788
+tileset/felwood/felwooddirt.blp	1542
+tileset/felwood/felwoodferns.blp	3836
+tileset/felwood/felwoodfernsorange2alpha.blp	2646
+tileset/felwood/felwoodroad.blp	2651
+tileset/felwood/felwoodrockcracked.blp	25472
+tileset/felwood/felwoodrocksmooth.blp	31041
+tileset/felwood/felwoodroots.blp	22241
+tileset/felwood/felwoodrootscorrupt.blp	2645
+tileset/feralas/feralasbrush.blp	2615
+tileset/feralas/feralasbrushcol.blp	5520
+tileset/feralas/feralasbrushroots.blp	2614
+tileset/feralas/feralasdirt.blp	2612
+tileset/feralas/feralasgrass.blp	5522
+tileset/feralas/feralasroad.blp	2678
+tileset/feralas/feralasrockbrown.blp	3566
+tileset/feralas/feralasrocksground.blp	28012
+tileset/feralas/feralassand.blp	3567
+tileset/generic/bg_cobalt.blp	18852
+tileset/generic/bg_cobaltdebris.blp	18853
+tileset/generic/bg_oilslicka.blp	18265
+tileset/generic/black.blp	1817
+tileset/generic/burgundy.blp	3695
+tileset/generic/icb_cobblestone_a.blp	18399
+tileset/generic/icb_cobblestone_b.blp	18595
+tileset/generic/icb_grassc.blp	18375
+tileset/generic/icb_grassd.blp	18704
+tileset/generic/icb_orc_floor_01.blp	18507
+tileset/generic/icb_orc_floor_03.blp	18508
+tileset/generic/icb_rock_a.blp	18397
+tileset/generic/red.blp	6311
+tileset/generic/tgatest.blp	41211
+tileset/generic/underwatergrass01.blp	33098
+tileset/generic/underwatergrass02.blp	4158
+tileset/generic/underwaterrock01.blp	4118
+tileset/generic/underwaterrock02.blp	9915
+tileset/generic/waterblue.blp	36451
+tileset/hyjal/alphahyjalroad.blp	24898
+tileset/hyjal/hyjaldirtrock.blp	2654
+tileset/hyjal/hyjalflowerbase.blp	4617
+tileset/hyjal/hyjalgrassbase.blp	24892
+tileset/hyjal/hyjalrockcracked.blp	4349
+tileset/hyjal/hyjalrocksmooth.blp	4351
+tileset/ironforge/ironforgefootprintsalpha.blp	1036
+tileset/ironforge/ironforgeice01.blp	945
+tileset/ironforge/ironforgepineneedles.blp	948
+tileset/ironforge/ironforgerock06road2.blp	417
+tileset/ironforge/ironforgerock07mountain.blp	411
+tileset/ironforge/ironforgerock08brown.blp	1034
+tileset/ironforge/ironforgerock09browncracks.blp	1035
+tileset/ironforge/ironforgesnow01solid.blp	1813
+tileset/ironforge/ironforgesnow03ripple.blp	944
+tileset/ironforge/ironforgesnow04rock.blp	410
+tileset/ironforge/ironforgesnow05scrapebrown.blp	1033
+tileset/ironforge/ironforgesnowcrop.blp	1838
+tileset/kalidar/kalidardarnroad.blp	3702
+tileset/kalidar/kalidardarnroadnograss.blp	18670
+tileset/kalidar/kalidardarnroadsnow.blp	35950
+tileset/kalidar/kalidarferns.blp	2520
+tileset/kalidar/kalidarflower01.blp	8097
+tileset/kalidar/kalidarleaf.blp	1474
+tileset/kalidar/kalidarroad.blp	1506
+tileset/kalidar/kalidarrock.blp	1472
+tileset/kalidar/kalidarroots.blp	2521
+tileset/kalidar/kalidarwood.blp	1477
+tileset/kalidar/kalidarwooddarker.blp	1475
+tileset/kalidar/kalidarwoodgold.blp	1476
+tileset/loch modan/lochmodanbrickroadbase.blp	431
+tileset/loch modan/lochmodandirt.blp	1136
+tileset/loch modan/lochmodangrassbase.blp	430
+tileset/loch modan/lochmodangraveldirt.blp	10281
+tileset/loch modan/lochmodangraveldirtalpha.blp	1098
+tileset/loch modan/lochmodanmud.blp	4124
+tileset/loch modan/lochmodanrockbase.blp	428
+tileset/loch modan/lochmodanrockymudbase02.blp	434
+tileset/loch modan/lochmodanscrubbrushbase.blp	433
+tileset/mullgore/mullgorealphacracks.blp	2502
+tileset/mullgore/mullgorebasebush.blp	1845
+tileset/mullgore/mullgorebasedirt.blp	1841
+tileset/mullgore/mullgorebasegrass.blp	1772
+tileset/mullgore/mullgorebasegrasshighlight.blp	1844
+tileset/mullgore/mullgorebaserock01.blp	1880
+tileset/mullgore/mullgorecrackeddirt.blp	1777
+tileset/mullgore/mullgoreroad01.blp	1846
+tileset/mullgore/mullgorerocksolid.blp	1774
+tileset/outland/outlandbloodelfroad2.blp	23766
+tileset/outland/outlandbones.blp	22749
+tileset/outland/outlanddirt01.blp	22371
+tileset/outland/outlanddirt02.blp	22375
+tileset/outland/outlanddirtcracklight.blp	22376
+tileset/outland/outlandrock01.blp	22373
+tileset/outland/outlandrock02.blp	22370
+tileset/outland/outlandsand01.blp	22740
+tileset/plaguelands/plaguedearthcreep01.blp	9095
+tileset/plaguelands/plaguedearthcreep02.blp	7505
+tileset/plaguelands/plaguedearthcreep03.blp	8245
+tileset/plaguelands/plaguedearthred01.blp	5679
+tileset/plaguelandseast/eastplaguedbasedirt.blp	2098
+tileset/plaguelandseast/eastplaguedbaseground.blp	1963
+tileset/plaguelandseast/eastplaguedbaserock.blp	1964
+tileset/plaguelandseast/eastplaguedcorrupt.blp	2025
+tileset/plaguelandseast/eastplaguedcorruptpurple.blp	2027
+tileset/plaguelandseast/eastplaguedcracks.blp	2411
+tileset/plaguelandseast/eastplaguedcreep01.blp	1969
+tileset/plaguelandseast/eastplaguedcreep03.blp	3852
+tileset/plaguelandseast/eastplaguedcreep04.blp	11799
+tileset/plaguelandseast/eastplagueddeadgrass.blp	32091
+tileset/plaguelandseast/eastplaguedmudgrass.blp	1968
+tileset/plaguelandseast/eastplaguedroadbase.blp	2412
+tileset/plaguelandswest/westplaguedbasedirt.blp	1564
+tileset/plaguelandswest/westplaguedcorrupt.blp	1490
+tileset/plaguelandswest/westplagueddirtrock.blp	1482
+tileset/plaguelandswest/westplaguedgrass01.blp	1499
+tileset/plaguelandswest/westplaguedgrassandorhal.blp	40199
+tileset/plaguelandswest/westplaguedmudgrass.blp	1481
+tileset/plaguelandswest/westplaguedmudgrasshighlight.blp	1483
+tileset/redridge/redridgecrop.blp	858
+tileset/redridge/redridgedirtbase.blp	3517
+tileset/redridge/redridgegrassdirtbase.blp	3515
+tileset/redridge/redridgerockbase.blp	3514
+tileset/redridge/redridgerockroadbase.blp	3516
+tileset/redridge/redridgestonehighlight.blp	3509
+tileset/silithis/silithisrock.blp	4257
+tileset/silithis/silithisrockdark.blp	4259
+tileset/silithis/silithisrockhighlight.blp	7294
+tileset/silithis/silithisrockhighlight2.blp	7442
+tileset/silithis/silithissand01.blp	3563
+tileset/silithis/silithissanddetail.blp	7427
+tileset/silithis/silithissandhighlight.blp	7439
+tileset/silverpine/silverpineblight.blp	7529
+tileset/silverpine/silverpinecropbase.blp	7534
+tileset/silverpine/silverpinedirt.blp	1278
+tileset/silverpine/silverpinegrass.blp	1377
+tileset/silverpine/silverpinegrassflowers.blp	7527
+tileset/silverpine/silverpineroad.blp	7528
+tileset/silverpine/silverpinerock.blp	2081
+tileset/silverpine/silverpineshore.blp	1468
+tileset/stonetalon mts/stonetalonbrushalpha.blp	3126
+tileset/stonetalon mts/stonetalongrass.blp	3083
+tileset/stonetalon mts/stonetalonrockbrown.blp	2628
+tileset/stonetalon mts/stonetalonrockred.blp	3080
+tileset/stonetalon mts/stonetalonrocksalpha.blp	3085
+tileset/stonetalon mts/stonetalonsand.blp	3084
+tileset/stranglethorn/stranglethorncobblestoneroad.blp	593
+tileset/stranglethorn/stranglethorndirt03.blp	587
+tileset/stranglethorn/stranglethorngrass.blp	820
+tileset/stranglethorn/stranglethornmossroot01.blp	577
+tileset/stranglethorn/stranglethornmossroot01alpha.blp	1244
+tileset/stranglethorn/stranglethornmossrootdirt01.blp	1277
+tileset/stranglethorn/stranglethornplants01.blp	4343
+tileset/stranglethorn/stranglethornplantsalpha01.blp	671
+tileset/stranglethorn/stranglethornrock05.blp	573
+tileset/stranglethorn/stranglethornrockcracked.blp	672
+tileset/swamp of sorrows/swampsorrowsdirt02.blp	561
+tileset/swamp of sorrows/swampsorrowsmuckdark01.blp	560
+tileset/swamp of sorrows/swampsorrowsmuckdark02.blp	552
+tileset/swamp of sorrows/swampsorrowsmuckdark05.blp	700
+tileset/swamp of sorrows/swampsorrowsrock02.blp	547
+tileset/swamp of sorrows/swampsorrowsstoneroad07.blp	558
+tileset/tanaris/tanariscrackedground.blp	3699
+tileset/tanaris/tanarisdirtfootprint.blp	4545
+tileset/tanaris/tanarispurplebug01.blp	9220
+tileset/tanaris/tanarispurplebug02.blp	7401
+tileset/tanaris/tanarispurplebug03.blp	9219
+tileset/tanaris/tanarisrockbase01.blp	4544
+tileset/tanaris/tanarisrockbaseburn.blp	4543
+tileset/tanaris/tanarissandbase01.blp	4538
+tileset/tanaris/tanarissandstones.blp	4539
+tileset/terrain cube maps/tcb_crystalsong_a.blp	18667
+tileset/terrain cube maps/tcb_crystalsong_b.blp	41671
+tileset/terrain cube maps/tcb_skyblue_a.blp	41674
+tileset/the badlands/badlandsdirt.blp	447
+tileset/the badlands/badlandsgrass2.blp	458
+tileset/the badlands/badlandsrock.blp	706
+tileset/the badlands/badlandsrockred.blp	457
+tileset/the badlands/badlandssand.blp	459
+tileset/the badlands/badlandssandwaves.blp	707
+tileset/the badlands/cobrapillartile01.blp	3771
+tileset/the badlands/cobrapillartile02alpha.blp	708
+tileset/the blasted lands/blastedlandsblack.blp	809
+tileset/the blasted lands/blastedlandschardrock.blp	6667
+tileset/the blasted lands/blastedlandsdirt01.blp	921
+tileset/the blasted lands/blastedlandsroad.blp	6659
+tileset/the blasted lands/blastedlandsrock.blp	6647
+tileset/the blasted lands/blastedlandsrockcrackhighlight.blp	10675
+tileset/the blasted lands/blastedlandsrockhighlight01.blp	8947
+tileset/the blasted lands/blastedlandsrockhighlight01new.blp	6650
+tileset/thousandneedles/thousandneedlesdirt.blp	3011
+tileset/thousandneedles/thousandneedlesrock.blp	3012
+tileset/thousandneedles/thousandneedlesrockhighlight.blp	3014
+tileset/thousandneedles/thousandneedlesrockhighlight02.blp	3013
+tileset/thousandneedles/thousandneedlessaltflats.blp	3026
+tileset/thousandneedles/thousandneedlessaltflats2.blp	3030
+tileset/thousandneedles/thousandneedlessaltflats3.blp	3215
+tileset/tirisfall/tirisfalldirtrock02.blp	2102
+tileset/tirisfall/tirisfalldirtrock07.blp	1143
+tileset/tirisfall/tirisfallgrass01.blp	1148
+tileset/tirisfall/tirisfallrockymudgrass.blp	1147
+tileset/tirisfall/tirisfallrockymudgrasshighlight.blp	1144
+tileset/tirisfall/tirisfallshore.blp	1372
+tileset/tirisfall/tirisfallstoneroad01.blp	1146
+tileset/tol barad/tolbaraddirt.blp	23606
+tileset/ungoro/ungoroplantsalpha.blp	3576
+tileset/ungoro/ungororock.blp	9872
+tileset/westwood/alphawestfallleaf.blp	24894
+tileset/westwood/westfallcobblestonebase.blp	494
+tileset/westwood/westfallcropbase.blp	497
+tileset/westwood/westfallcropburned.blp	3428
+tileset/westwood/westfalldirtbase.blp	476
+tileset/westwood/westfallgrassbase.blp	477
+tileset/westwood/westfalloceanfloorbase.blp	7521
+tileset/westwood/westfallrockbase.blp	2407
+tileset/westwood/westfallrubblebase.blp	474
+tileset/westwood/westfallsandbase.blp	569
+tileset/westwood/westfallsandbasewet.blp	3733
+tileset/westwood/westfallsandgrassbase.blp	495
+tileset/westwood/westfallstrawbase.blp	478
+tileset/wetlands/wetlandsbaserock.blp	2428
+tileset/wetlands/wetlandsdirt01.blp	1084
+tileset/wetlands/wetlandsdirtmoss01.blp	1387
+tileset/wetlands/wetlandsgrassdark01.blp	407
+tileset/wetlands/wetlandsgrassdark02.blp	2429
+tileset/wetlands/wetlandsroad01.blp	404
+tileset/winterspring grove/greenslime.blp	6244
+tileset/winterspring grove/winterspringdirt.blp	4437
+tileset/winterspring grove/winterspringfootprints.blp	4444
+tileset/winterspring grove/winterspringice.blp	10663
+tileset/winterspring grove/winterspringicecracked.blp	4443
+tileset/winterspring grove/winterspringiceglacier.blp	31062
+tileset/winterspring grove/winterspringiceglacier2.blp	39895
+tileset/winterspring grove/winterspringicesmooth.blp	947
+tileset/winterspring grove/winterspringicesnowalpha.blp	946
+tileset/winterspring grove/winterspringrock.blp	4358
+tileset/winterspring grove/winterspringrocksnow.blp	4431
+tileset/winterspring grove/winterspringsnowripple.blp	10661
+tileset/winterspring grove/winterspringsnowsolid.blp	18185
+tileset/zulaman/zulamanrockbase.blp	330
+tileset/zulgurub/zulgurubdirt01.blp	8935
+tileset/zulgurub/zulgurubferns.blp	8938
+tileset/zulgurub/zulgurubroad01.blp	4691
+tileset/zulgurub/zulgurubrock01.blp	4661
+tileset/zulgurub/zulgurubvines.blp	8937

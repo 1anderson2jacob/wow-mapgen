@@ -1,7 +1,7 @@
 //! Read-only access to a stock 3.3.5a client's MPQ archives.
 
 use crate::{model::Model, spec::asset_path};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 use wow_mpq::PatchChain;
 
@@ -39,12 +39,14 @@ impl Client {
         let localized = STOCK_LOCALE
             .iter()
             .map(|n| data.join(locale).join(n.replace("{l}", locale)));
-        let mut chain = PatchChain::new();
-        for (priority, path) in shared.chain(localized).enumerate() {
-            chain
-                .add_archive(&path, priority as i32)
-                .with_context(|| format!("opening {}", path.display()))?;
+        let paths: Vec<_> = shared.chain(localized).collect();
+        // The library's own errors don't say which file is missing.
+        for path in &paths {
+            ensure!(path.is_file(), "{} is missing", path.display());
         }
+        // All at once, because each spends most of its time waiting for the disk.
+        let chain = PatchChain::from_archives_parallel(paths.into_iter().zip(0..).collect())
+            .with_context(|| format!("opening the archives in {}", data.display()))?;
         Ok(Self { chain })
     }
 
@@ -60,6 +62,19 @@ impl Client {
 
     pub fn model(&mut self, name: &str) -> Result<Model> {
         Model::parse(&self.read(name)?).with_context(|| format!("reading {name}"))
+    }
+
+    /// The files of every stock map tile.
+    pub fn tiles(&mut self) -> Result<Vec<String>> {
+        let files = self.chain.list().context("listing the client's files")?;
+        let mut names: Vec<String> = files
+            .iter()
+            .map(|f| f.name.to_lowercase())
+            .filter(|n| n.starts_with("world\\maps\\") && n.ends_with(".adt"))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        Ok(names)
     }
 
     /// Every ground texture and world model in the client, in the spec's form.

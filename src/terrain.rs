@@ -24,12 +24,9 @@ impl<'a> Terrain<'a> {
             Feature::Hill(h) => (h.at[0] - x).hypot(h.at[1] - y) <= h.radius + radius,
             Feature::Ridge(r) => along(&r.points, x, y).0 <= r.width / 2.0 + radius,
             Feature::Level(l) => along(&l.points, x, y).0 <= l.width / 2.0 + l.edge + radius,
-            Feature::Paint(p) => p
-                .points
-                .as_ref()
-                .is_none_or(|pts| along(pts, x, y).0 <= p.width / 2.0 + p.edge + radius),
+            Feature::Paint(p) => beyond(&p.area, &p.points, p.width, x, y) <= p.edge + radius,
             Feature::Noise(_) => true,
-            Feature::Object(_) => false,
+            Feature::Object(_) | Feature::Scatter(_) => false,
         };
         let features = self.features.iter().filter(|(_, f)| reaches(f));
         Self {
@@ -70,14 +67,21 @@ impl<'a> Terrain<'a> {
     /// How much of each texture shows here. Shares add up to 1, and the base
     /// texture always comes first.
     pub fn textures(&self, x: f64, y: f64) -> Vec<(&'a str, f64)> {
-        let mut shares = vec![(self.spec.base_texture.as_str(), 1.0)];
+        let mut shares = vec![];
+        self.textures_into(x, y, &mut shares);
+        shares
+    }
+
+    /// Like `textures`, but reuses a list. Painting a tile asks a million
+    /// times, and making a list for each made threads wait for each other.
+    pub fn textures_into(&self, x: f64, y: f64, shares: &mut Vec<(&'a str, f64)>) {
+        shares.clear();
+        shares.push((self.spec.base_texture.as_str(), 1.0));
         let mut slope = None;
         for (_, f) in &self.features {
             let Feature::Paint(p) = f else { continue };
             let mut cover = p.strength;
-            if let Some(points) = &p.points {
-                cover *= falloff(along(points, x, y).0, p.width / 2.0, p.width / 2.0 + p.edge);
-            }
+            cover *= falloff(beyond(&p.area, &p.points, p.width, x, y), 0.0, p.edge);
             if let Some([from, to]) = p.slope
                 && cover > 0.0
             {
@@ -87,7 +91,7 @@ impl<'a> Terrain<'a> {
                 });
                 cover *= 1.0 - falloff(slope, from, to);
             }
-            for (_, share) in &mut shares {
+            for (_, share) in shares.iter_mut() {
                 *share *= 1.0 - cover;
             }
             match shares.iter_mut().find(|(t, _)| *t == p.texture) {
@@ -95,7 +99,6 @@ impl<'a> Terrain<'a> {
                 None => shares.push((&p.texture, cover)),
             }
         }
-        shares
     }
 }
 
@@ -113,12 +116,12 @@ fn effect(feature: &Feature, x: f64, y: f64, h: f64) -> f64 {
             (z - h) * falloff(distance, f.width / 2.0, f.width / 2.0 + f.edge)
         }
         Feature::Noise(f) => f.height * noise(x / f.scale, y / f.scale, f.seed.unwrap_or(0)),
-        Feature::Paint(_) | Feature::Object(_) => 0.0,
+        Feature::Paint(_) | Feature::Object(_) | Feature::Scatter(_) => 0.0,
     }
 }
 
 /// 1 up to `full`, 0 from `zero` on, and a smooth curve in between.
-fn falloff(d: f64, full: f64, zero: f64) -> f64 {
+pub fn falloff(d: f64, full: f64, zero: f64) -> f64 {
     if d <= full {
         1.0
     } else if d >= zero {
@@ -129,9 +132,35 @@ fn falloff(d: f64, full: f64, zero: f64) -> f64 {
     }
 }
 
+/// Yards from a point to the area or strip that limits a feature, 0 within it.
+pub fn beyond(
+    area: &Option<Vec<[f64; 2]>>,
+    points: &Option<Vec<[f64; 2]>>,
+    width: f64,
+    x: f64,
+    y: f64,
+) -> f64 {
+    if let Some(corners) = area {
+        // Inside if a line going east crosses the outline an odd number of times.
+        let (mut inside, mut nearest) = (false, f64::INFINITY);
+        for (i, b) in corners.iter().enumerate() {
+            let a = &corners[(i + corners.len() - 1) % corners.len()];
+            if (a[0] > x) != (b[0] > x) && y > a[1] + (x - a[0]) / (b[0] - a[0]) * (b[1] - a[1]) {
+                inside = !inside;
+            }
+            nearest = nearest.min(along(&[*a, *b], x, y).0);
+        }
+        return if inside { 0.0 } else { nearest };
+    }
+    match points {
+        Some(points) => (along(points, x, y).0 - width / 2.0).max(0.0),
+        None => 0.0,
+    }
+}
+
 /// Distance to a line through `points`, and the third coordinate (0 if there is
 /// none) at the closest spot on it.
-fn along<const N: usize>(points: &[[f64; N]], x: f64, y: f64) -> (f64, f64) {
+pub fn along<const N: usize>(points: &[[f64; N]], x: f64, y: f64) -> (f64, f64) {
     let z = |p: &[f64; N]| p.get(2).copied().unwrap_or(0.0);
     let first = &points[0];
     let mut best = ((first[0] - x).hypot(first[1] - y), z(first));
@@ -154,7 +183,7 @@ fn along<const N: usize>(points: &[[f64; N]], x: f64, y: f64) -> (f64, f64) {
 
 /// Smooth random bumps between -1 and 1: three layers, each half the size and
 /// strength of the one before.
-fn noise(x: f64, y: f64, seed: u32) -> f64 {
+pub fn noise(x: f64, y: f64, seed: u32) -> f64 {
     let mut sum = 0.0;
     for (octave, strength) in [(0u32, 4.0), (1, 2.0), (2, 1.0)] {
         let size = f64::from(1 << octave);
@@ -181,7 +210,7 @@ fn bumps(x: f64, y: f64, seed: u64) -> f64 {
 }
 
 /// SplitMix64, a standard bit mixer.
-fn mix(v: u64) -> u64 {
+pub fn mix(v: u64) -> u64 {
     let v = v.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let v = (v ^ (v >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let v = (v ^ (v >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -248,6 +277,22 @@ mod tests {
         assert!(values.iter().all(|v| v.abs() <= 1.0));
         assert!(values.iter().any(|v| *v > 0.5) && values.iter().any(|v| *v < -0.5));
         assert_ne!(noise(1.5, 2.5, 3), noise(1.5, 2.5, 4));
+    }
+
+    #[test]
+    fn an_area_has_an_inside_and_an_edge() {
+        // An L shape, so that the corner at 10, 10 points inwards.
+        let area = [[0, 0], [30, 0], [30, 10], [10, 10], [10, 30], [0, 30]];
+        let area = Some(area.map(|p| p.map(f64::from)).to_vec());
+        let at = |x, y| beyond(&area, &None, 0.0, x, y);
+        assert_eq!(
+            (at(5.0, 5.0), at(25.0, 5.0), at(5.0, 25.0)),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            (at(20.0, 20.0), at(-3.0, 5.0), at(33.0, -4.0)),
+            (10.0, 3.0, 5.0)
+        );
     }
 
     #[test]

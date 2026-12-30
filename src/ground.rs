@@ -9,6 +9,7 @@ use crate::{
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap},
+    thread,
 };
 
 /// Squares of four triangles along one side of a tile.
@@ -23,7 +24,7 @@ pub const CELL: f64 = TILE / SIDE as f64;
 pub const WALKABLE: f64 = 50.0;
 /// Solid parts between these heights above the ground block a player.
 const KNEE: f64 = 0.5;
-const HEAD: f64 = 2.0;
+pub const HEAD: f64 = 2.0;
 /// Cells this close to something solid are blocked. Wide enough that a thin
 /// wall leaves no gap between cells.
 const CLEARANCE: f64 = 0.75;
@@ -98,18 +99,24 @@ impl Ground {
     pub fn new(spec: &MapSpec) -> Self {
         let terrain = Terrain::new(spec);
         let meshes = spec.tiles.iter().map(|&t| Mesh::new(&terrain, t)).collect();
-        let mut ground = Self {
+        Self {
             tiles: spec.tiles.clone(),
             meshes,
             cells: vec![],
             regions_at: vec![],
             regions: vec![],
             blockers: HashMap::new(),
-        };
-        ground.cells = (0..ground.tiles.len() * SIDE * SIDE)
+        }
+    }
+
+    /// Works out where players can walk around the objects, and the separate
+    /// regions. Until then, only heights and slopes are known, which is what
+    /// placing the objects takes.
+    pub fn finish(&mut self, objects: &[Placed]) {
+        self.cells = (0..self.tiles.len() * SIDE * SIDE)
             .map(|i| {
-                let [x, y] = ground.position(i);
-                let slope = ground.slope(x, y).expect("cells lie on tiles");
+                let [x, y] = self.position(i);
+                let slope = self.slope(x, y).expect("cells lie on tiles");
                 if slope.0 < WALKABLE {
                     Cell::Free
                 } else {
@@ -117,21 +124,39 @@ impl Ground {
                 }
             })
             .collect();
-        ground
-    }
-
-    /// Marks what the objects block, then works out the separate regions.
-    /// Objects need the ground's height to be placed, hence the second step.
-    pub fn finish(&mut self, objects: &[Placed]) {
-        for (index, object) in objects.iter().enumerate() {
-            for triangle in &object.model.solid {
-                self.block(index, triangle.map(|p| object.to_world(p)));
+        let workers = thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let part = objects.len().div_ceil(workers).max(1);
+        let this = &*self;
+        let blocked: Vec<Vec<Vec<usize>>> = thread::scope(|scope| {
+            let work: Vec<_> = objects
+                .chunks(part)
+                .map(|some| scope.spawn(|| some.iter().map(|o| this.blocked_by(o)).collect()))
+                .collect();
+            work.into_iter()
+                .map(|w| w.join().expect("finding blocked cells panicked"))
+                .collect()
+        });
+        for (object, cells) in blocked.into_iter().flatten().enumerate() {
+            for cell in cells {
+                self.cells[cell] = Cell::Solid;
+                self.blockers.insert(cell, object);
             }
         }
         self.find_regions();
     }
 
-    fn block(&mut self, object: usize, triangle: [[f64; 3]; 3]) {
+    /// The cells where an object is in a player's way.
+    fn blocked_by(&self, object: &Placed) -> Vec<usize> {
+        let mut cells = vec![];
+        for triangle in &object.model.solid {
+            self.block(triangle.map(|p| object.to_world(p)), &mut cells);
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        cells
+    }
+
+    fn block(&self, triangle: [[f64; 3]; 3], cells: &mut Vec<usize>) {
         let range = |axis: usize| {
             let values = triangle.map(|p| p[axis]);
             (
@@ -147,13 +172,16 @@ impl Ground {
                     continue;
                 };
                 let at = self.position(cell);
+                // Quick, and rules out most cells.
+                if distance_to_shape(&triangle, at) > CLEARANCE {
+                    continue;
+                }
                 let ground = self.height(at[0], at[1]).expect("cells lie on tiles");
                 // Only the part a player's body would hit, standing here.
                 let above_knee = clip(&triangle, ground + KNEE, 1.0);
                 let part = clip(&above_knee, ground + HEAD, -1.0);
                 if distance_to_shape(&part, at) <= CLEARANCE {
-                    self.cells[cell] = Cell::Solid;
-                    self.blockers.insert(cell, object);
+                    cells.push(cell);
                 }
             }
         }
@@ -178,9 +206,10 @@ impl Ground {
                 }
                 next += 1;
             }
-            // The hollow inside of a tree trunk is not a place to walk.
-            if (members.len() as f64) * CELL * CELL < SMALL
-                && let Some(object) = self.enclosing(&members)
+            // The hollow inside of a trunk or a rock is not a place to walk.
+            let small = (members.len() as f64) * CELL * CELL < SMALL;
+            if let Some((object, alone)) = self.enclosing(&members)
+                && (small || alone)
             {
                 for cell in members {
                     self.cells[cell] = Cell::Solid;
@@ -218,21 +247,22 @@ impl Ground {
         }
     }
 
-    /// The object that shuts an area in, if nothing but solid parts surrounds it.
-    fn enclosing(&self, members: &[usize]) -> Option<usize> {
-        let mut object = None;
+    /// The object that shuts an area in, if nothing but solid parts surrounds
+    /// it, and whether it does so alone.
+    fn enclosing(&self, members: &[usize]) -> Option<(usize, bool)> {
+        let mut found = None;
         for &member in members {
             let around: Vec<usize> = self.neighbours(member).map(|(cell, _)| cell).collect();
             // Fewer than eight means the edge of the map.
             if around.len() < 8 || around.iter().any(|c| self.cells[*c] == Cell::Steep) {
                 return None;
             }
-            object = around
-                .iter()
-                .find_map(|c| self.blockers.get(c).copied())
-                .or(object);
+            for object in around.iter().filter_map(|c| self.blockers.get(c)) {
+                let (first, alone) = found.unwrap_or((*object, true));
+                found = Some((first, alone && first == *object));
+            }
         }
-        object
+        found
     }
 
     /// Cells are numbered tile by tile, each from its north-west corner, east first.
@@ -539,7 +569,7 @@ pub fn flat_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 /// Keeps the part of a flat shape above `z` (`side` 1) or below it (`side` -1).
-fn clip(shape: &[[f64; 3]], z: f64, side: f64) -> Vec<[f64; 3]> {
+pub fn clip(shape: &[[f64; 3]], z: f64, side: f64) -> Vec<[f64; 3]> {
     let mut out = Vec::with_capacity(shape.len() + 1);
     for (i, a) in shape.iter().enumerate() {
         let b = &shape[(i + 1) % shape.len()];
@@ -671,16 +701,14 @@ mod tests {
         let quad = |lo: f64, hi: f64| {
             let (a, b) = ([0.0, -900.0, lo], [0.0, 900.0, lo]);
             let (c, d) = ([0.0, -900.0, hi], [0.0, 900.0, hi]);
-            Model {
-                bounds: [a, d],
-                solid: vec![[a, b, c], [b, c, d]],
-            }
+            Model::new([a, d], vec![[a, b, c], [b, c, d]])
         };
         for (model, regions) in [(quad(0.0, 3.0), 2), (quad(3.0, 6.0), 1)] {
             for facing in [0.0, 17.0, 45.0] {
                 let mut g = Ground::new(&s);
                 g.finish(&[Placed {
-                    id: "object-1",
+                    id: "object-1".into(),
+                    unique: 1,
                     path: "",
                     model: &model,
                     at: [-266.4, 266.4, 0.0],
@@ -694,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn the_inside_of_a_trunk_is_solid() {
+    fn the_inside_of_a_trunk_or_a_big_rock_is_solid() {
         let s = spec(json!([[31, 32]]), json!([]));
         let ring = [
             [-4.0, -4.0],
@@ -703,10 +731,9 @@ mod tests {
             [4.0, -4.0],
             [-4.0, -4.0],
         ];
-        let trunk = Model {
-            bounds: [[-4.0, -4.0, 0.0], [4.0, 4.0, 9.0]],
-            solid: ring
-                .windows(2)
+        let trunk = Model::new(
+            [[-4.0, -4.0, 0.0], [4.0, 4.0, 9.0]],
+            ring.windows(2)
                 .map(|w| {
                     [
                         [w[0][0], w[0][1], -1.0],
@@ -715,18 +742,21 @@ mod tests {
                     ]
                 })
                 .collect(),
-        };
-        let mut g = Ground::new(&s);
-        g.finish(&[Placed {
-            id: "object-1",
-            path: "",
-            model: &trunk,
-            at: [-266.0, 266.0, 0.0],
-            facing: 0.0,
-            scale: 1.0,
-        }]);
-        assert_eq!(g.regions.len(), 1);
-        assert_eq!(g.region(-266.0, 266.0), Some(0));
-        assert_eq!(g.blocker(-266.0, 266.0), Some(0));
+        );
+        for scale in [1.0, 5.0] {
+            let mut g = Ground::new(&s);
+            g.finish(&[Placed {
+                id: "object-1".into(),
+                unique: 1,
+                path: "",
+                model: &trunk,
+                at: [-266.0, 266.0, 0.0],
+                facing: 0.0,
+                scale,
+            }]);
+            assert_eq!(g.regions.len(), 1);
+            assert_eq!(g.region(-266.0, 266.0), Some(0));
+            assert_eq!(g.blocker(-266.0, 266.0), Some(0));
+        }
     }
 }

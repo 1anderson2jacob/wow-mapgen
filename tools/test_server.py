@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Compares what the MCP server says about a map with the files it builds.
+
+usage: test_server.py <wow-mapgen binary> <client folder>
+
+Makes a hilly map with roads, objects and forests in a temporary project, and
+reads the files without using the Rust code. Exits with 1 if they disagree.
+"""
+import json
+import math
+import os
+import random
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+import check
+
+TILE = 1600 / 3
+CHUNK = TILE / 16
+MIDDLE = 32 * TILE
+MAP = "Test"
+TILES = [[31, 32], [32, 32], [31, 33], [32, 33], [33, 33]]
+GROUND = "tileset/elwynn/"
+MODELS = "world/azeroth/elwynn/passivedoodads/"
+TREES = [MODELS + f"trees/elwynntree{t}.m2" for t in ("canopy01", "canopy02", "mid01")]
+ROCK = MODELS + "cliffrocks/elwynncliffrock01.m2"
+BUSH = MODELS + "bush/elwynnbush09.m2"
+ROAD = [[-60, 500], [-120, 260], [-400, -300]]
+
+failed = []
+
+
+def expect(good, what):
+    print("ok    " if good else "FAILED", what)
+    if not good:
+        failed.append(what)
+
+
+class Server:
+    """A small MCP client. Shares nothing with the server's library."""
+
+    def __init__(self, binary, client, root):
+        self.process = subprocess.Popen([binary, "mcp", client, root], text=True,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.last = 0
+        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "test", "version": "1"}})
+        self.send({"method": "notifications/initialized"})
+
+    def send(self, message):
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        self.process.stdin.flush()
+
+    def request(self, method, params):
+        self.last += 1
+        self.send({"id": self.last, "method": method, "params": params})
+        while True:
+            line = self.process.stdout.readline()
+            if not line:
+                sys.exit("the server stopped")
+            reply = json.loads(line)
+            if reply.get("id") == self.last:
+                return reply
+
+    def call(self, tool, **arguments):
+        """The answer's text, and whether the call worked."""
+        reply = self.request("tools/call", {"name": tool, "arguments": arguments})
+        if "error" in reply:
+            return json.dumps(reply["error"]), False
+        text = "".join(c["text"] for c in reply["result"]["content"])
+        return text, not reply["result"].get("isError", False)
+
+    def ok(self, tool, **arguments):
+        text, worked = self.call(tool, **arguments)
+        if not worked:
+            sys.exit(f"{tool} failed: {text}")
+        return text
+
+    def inspect(self, points):
+        out = []
+        for i in range(0, len(points), 50):
+            out += self.ok("inspect", map=MAP, points=points[i:i + 50]).split("\n\n")
+        return out
+
+
+def features(rng):
+    def spot():
+        while True:
+            x, y = rng.uniform(-1060, 530), rng.uniform(-1060, 530)
+            if [int(32 - y / TILE), int(32 - x / TILE)] in TILES:
+                return [x, y]
+
+    out = [{"kind": "noise", "height": 12, "scale": 150}]
+    out += [{"kind": "hill", "at": spot(), "height": rng.uniform(-40, 70),
+             "radius": rng.uniform(60, 200)} for _ in range(8)]
+    out += [
+        {"kind": "ridge", "points": [[0, 540], [30, -100], [0, -560]], "height": 80, "width": 70},
+        {"kind": "paint", "texture": GROUND + "elwynnrockbase.blp", "slope": [25, 45]},
+        {"kind": "paint", "texture": GROUND + "elwynnflowerbase.blp", "edge": 30,
+         "area": [[-300, 200], [-300, -200], [-700, -200], [-500, 200]], "strength": 0.8},
+        {"kind": "paint", "texture": GROUND + "elwynncobblestonebase.blp", "points": ROAD,
+         "width": 8, "edge": 5},
+    ]
+    out += [{"kind": "object", "model": rng.choice(TREES + [ROCK, BUSH]), "at": spot(),
+             "facing": rng.uniform(-360, 720), "scale": rng.uniform(0.5, 3)} for _ in range(100)]
+    out += [
+        {"kind": "scatter", "models": [{"model": ROCK}], "density": 1, "spacing": 25,
+         "scale": [0.4, 1.5], "max_slope": 50},
+        {"kind": "scatter", "models": [{"model": t} for t in TREES], "density": 12,
+         "area": [[500, 500], [-1000, 500], [-1000, -1000], [-300, -300]], "edge": 40},
+        {"kind": "scatter", "models": [{"model": BUSH}], "density": 15, "spacing": 2},
+    ]
+    return out
+
+
+class Files:
+    """The built tiles, decoded."""
+
+    def __init__(self, root):
+        # Heights, texture layers and object ids of each chunk, and the placed
+        # models by their id, with the position in world coordinates.
+        self.heights, self.layers, self.lists, self.models = {}, {}, {}, {}
+        for tile in TILES:
+            self.read(root, *tile)
+
+    def read(self, root, tx, ty):
+        d = check.read(root, "World", "Maps", MAP, f"{MAP}_{tx}_{ty}.adt")
+        c = check.chunks(d, "ADT")
+        textures = check.strings(d, c["MTEX"])
+        names = check.unpack(f"{c['MMID'][1] // 4}I", d, c["MMID"][0])
+        ids = []
+        for at in range(c["MDDF"][0], sum(c["MDDF"]), 36):
+            p = check.unpack("II3f3fHH", d, at)
+            start = c["MMDX"][0] + names[p[0]]
+            path = d[start:d.index(b"\0", start)].decode().replace("\\", "/")
+            ids.append(p[1])
+            self.models[p[1]] = (path, MIDDLE - p[4], MIDDLE - p[2], p[3], p[6] - 180, p[8] / 1024)
+        for i in range(256):
+            chunk = check.unpack("I", d, c["MCIN"][0] + 16 * i)[0]
+            head = chunk + 8
+            _, ix, iy, layers, refs, heights, _, layer, ref, alpha = check.unpack("10I", d, head)
+            key = tx, ty, ix, iy
+            base = check.unpack("f", d, head + 0x70)[0]
+            self.heights[key] = [base + v for v in check.unpack("145f", d, chunk + heights + 8)]
+            self.lists[key] = {ids[r] for r in check.unpack(f"{refs}I", d, chunk + ref + 8)}
+            found = [check.unpack("4I", d, chunk + layer + 8 + 16 * k) for k in range(layers)]
+            self.layers[key] = [
+                (textures[t].replace("\\", "/"),
+                 d[chunk + alpha + 8 + at:chunk + alpha + 8 + at + 2048] if k else None)
+                for k, (t, _, at, _) in enumerate(found)]
+
+    @staticmethod
+    def locate(x, y):
+        """The chunk that holds a point, and yards south and east within it."""
+        south, east = MIDDLE - x, MIDDLE - y
+        row, col = int(south / CHUNK), int(east / CHUNK)
+        key = col // 16, row // 16, col % 16, row % 16
+        return key, south - row * CHUNK, east - col * CHUNK
+
+    def height(self, x, y):
+        key, south, east = self.locate(x, y)
+        a, b = east / CHUNK * 8, south / CHUNK * 8
+        col, row = min(int(a), 7), min(int(b), 7)
+        u, v = a - col - 0.5, b - row - 0.5
+        h, o = self.heights[key], row * 17 + col
+        nw, ne, middle, sw, se = h[o], h[o + 1], h[o + 9], h[o + 17], h[o + 18]
+        # A square is four triangles that meet in its middle.
+        if abs(v) >= abs(u):
+            (p, q), far, along = ((nw, ne) if v < 0 else (sw, se)), abs(v), u
+        else:
+            (p, q), far, along = ((nw, sw) if u < 0 else (ne, se)), abs(u), v
+        f = along / far / 2 + 0.5 if far else 0.5
+        return middle * (1 - 2 * far) + 2 * far * (p * (1 - f) + q * f)
+
+    def textures(self, key, row, col):
+        """How much of each texture shows at one of a chunk's 64x64 texels."""
+        shares = {}
+        for name, alpha in self.layers[key]:
+            i = row * 64 + col
+            cover = 1 if alpha is None else (alpha[i // 2] >> 4 * (i % 2) & 15) / 15
+            shares = {n: s * (1 - cover) for n, s in shares.items()}
+            shares[name] = cover
+        return shares
+
+
+def random_points(files, seed):
+    rng, points = random.Random(seed), []
+    while len(points) < 1000:
+        x, y = rng.uniform(-1060, 530), rng.uniform(-1060, 530)
+        if files.locate(x, y)[0] in files.heights:
+            points.append([x, y])
+    return points
+
+
+def compare_heights(server, files):
+    points = random_points(files, 1)
+    said = [float(re.search(r"ground at (-?[\d.]+)", t)[1]) for t in server.inspect(points)]
+    worst = max(abs(z - files.height(*p)) for z, p in zip(said, points))
+    return worst < 0.02, f"heights at 1000 points, off by {worst:.3f} yd at most"
+
+
+def compare_textures(server, files):
+    texels, want = [], []
+    for x, y in random_points(files, 2):
+        key, south, east = files.locate(x, y)
+        row, col = int(south / CHUNK * 64), int(east / CHUNK * 64)
+        # A hair inside the texel, so rounding can't end up next door.
+        texels.append([MIDDLE - (key[1] * TILE + key[3] * CHUNK + row * CHUNK / 64) - 1e-6,
+                       MIDDLE - (key[0] * TILE + key[2] * CHUNK + col * CHUNK / 64) - 1e-6])
+        want.append(files.textures(key, row, col))
+    worst, left_out = 0, 0
+    for text, shares in zip(server.inspect(texels), want):
+        said = {n: int(p) / 100 for n, p in re.findall(r"(tileset\S+) (\d+)%", text)}
+        if said.keys() - shares.keys():
+            left_out += 1  # too faint for the file, or too many for the chunk
+            continue
+        worst = max(worst, *(abs(said.get(n, 0) - s) for n, s in shares.items()))
+    return (worst < 0.05 and left_out < 20,
+            f"textures at 1000 points, off by {worst:.3f} at most, {left_out} skipped")
+
+
+def compare_lists(files, client, binary):
+    """Every chunk must list the models whose box touches it, and no others."""
+    paths = sorted({m[0] for m in files.models.values()})
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run([binary, "extract", client, folder, *paths], check=True,
+                       stdout=subprocess.DEVNULL)
+        bounds = {p: struct.unpack_from("<6f", check.read(folder, p), 0xA0) for p in paths}
+    want = {key: set() for key in files.lists}
+    for uid, (path, x, y, _, facing, scale) in files.models.items():
+        b, turn = bounds[path], math.radians(facing)
+        corners = [(x + scale * (math.cos(turn) * f - math.sin(turn) * s),
+                    y + scale * (math.sin(turn) * f + math.cos(turn) * s))
+                   for f in (b[0], b[3]) for s in (b[1], b[4])]
+        rows = [(MIDDLE - v) / CHUNK for v, _ in corners]
+        cols = [(MIDDLE - v) / CHUNK for _, v in corners]
+        for row in range(int(min(rows)), int(max(rows)) + 1):
+            for col in range(int(min(cols)), int(max(cols)) + 1):
+                want.get((col // 16, row // 16, col % 16, row % 16), set()).add(uid)
+    wrong = sum(len(want[k] ^ files.lists[k]) for k in want)
+    total = sum(map(len, want.values()))
+    return wrong <= total / 1000, f"chunk lists, {wrong} of {total} entries wrong"
+
+
+def road_distance(x, y):
+    best = math.inf
+    for (ax, ay), (bx, by) in zip(ROAD, ROAD[1:]):
+        dx, dy = bx - ax, by - ay
+        t = min(1, max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+        best = min(best, math.hypot(ax + t * dx - x, ay + t * dy - y))
+    return best
+
+
+def build(server, root):
+    report = server.ok("build_map", map=MAP)
+    expect(report.count("\nOK") == 2, "both checkers pass")
+    return Files(os.path.join(root, "out", MAP))
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    binary, client = os.path.abspath(sys.argv[1]), sys.argv[2]
+    rng = random.Random(5)
+    with tempfile.TemporaryDirectory() as root:
+        os.symlink(os.path.dirname(os.path.abspath(__file__)), os.path.join(root, "tools"))
+        server = Server(binary, client, root)
+        server.ok("create_map", map=MAP, id=901, name="Test", tiles=TILES, base_height=20,
+                  base_texture=GROUND + "elwynngrassbase.blp")
+        added = features(rng)
+        summary = server.ok("add_features", map=MAP, features=added)
+        before = build(server, root)
+        # These only read, so they can run at the same time, on servers of their own.
+        with ThreadPoolExecutor() as pool:
+            work = [pool.submit(lambda f=f: f(Server(binary, client, root), before))
+                    for f in (compare_heights, compare_textures)]
+            work.append(pool.submit(compare_lists, before, client, binary))
+            for w in work:
+                expect(*w.result())
+
+        things = {u: m for u, m in before.models.items() if u > len(added)}
+        counts = [int(n) for n in re.findall(r"scatter-\d+: (\d+) things", summary)]
+        expect(len(counts) == 3 and sum(counts) == len(things),
+               f"{len(things)} scattered things, as the summary says")
+        nearest = min(road_distance(m[1], m[2]) for m in things.values())
+        expect(nearest >= 6 - 0.01, f"nothing scattered within {nearest:.1f} yd of the road's middle")
+
+        # Look up some trees in the files, and move one and remove two.
+        chosen = rng.sample([m for m in things.values() if "canopy" in m[0]], 20)
+        ids = []
+        for text, model in zip(server.inspect([[m[1], m[2]] for m in chosen]), chosen):
+            found = re.search(r"  0\.0 yd from (scatter\S+) \((\S+)\)", text)
+            ids.append(found[1] if found and found[2] == model[0] else None)
+        expect(None not in ids, "inspect finds 20 trees where the files have them")
+        server.ok("change_feature", map=MAP, id=ids[0], set={"at": [-200, 100], "scale": 2})
+        server.ok("remove_features", map=MAP, ids=ids[1:3])
+        after = build(server, root)
+        old, new = set(before.models.values()), set(after.models.values())
+        moved = [(round(m[1], 1), round(m[2], 1), m[5]) for m in new - old]
+        expect(old - new == set(chosen[:3]) and moved == [(-200, 100, 2)],
+               f"moving 1 tree and removing 2 leaves the other {len(old & new)} models alone")
+
+        for what, tool, arguments in [
+            ("a removed tree", "change_feature", {"id": ids[1], "set": {"scale": 1}}),
+            ("a tree that was never there", "remove_features", {"ids": ["scatter-1/1.1"]}),
+            ("to move a tree off the map", "change_feature", {"id": ids[4], "set": {"at": [9000, 0]}}),
+            ("a model the client doesn't have", "change_feature",
+             {"id": ids[4], "set": {"model": "world/none.m2"}}),
+            ("the same tree twice", "remove_features", {"ids": [ids[3], ids[3]]}),
+        ]:
+            expect(not server.call(tool, map=MAP, **arguments)[1], f"{tool} refuses {what}")
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    main()

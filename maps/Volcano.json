@@ -1,0 +1,831 @@
+{
+  "id": 901,
+  "name": "Volcano",
+  "tiles": [[31, 31], [32, 31], [33, 31], [31, 32], [32, 32], [33, 32], [31, 33], [32, 33], [33, 33]],
+  "base_height": 26.0,
+  "base_texture": "tileset/elwynn/elwynngrassbase.blp",
+  "light_from_map": 0,
+  "area_id": 490,
+  "last_feature": 88,
+  "features": {
+    "noise-1": {
+      "kind": "noise",
+      "note": "Rolling hills, seen only in the forest",
+      "height": 16.0,
+      "scale": 130.0,
+      "seed": 1
+    },
+    "level-2": {
+      "kind": "level",
+      "note": "Lowland for the wetlands",
+      "points": [[-266.7, -266.7, 14.0]],
+      "width": 1040.0,
+      "edge": 190.0
+    },
+    "noise-3": {
+      "kind": "noise",
+      "note": "Hummocks",
+      "height": 2.5,
+      "scale": 45.0,
+      "seed": 3
+    },
+    "level-4": {
+      "kind": "level",
+      "note": "Lower still for the swamp",
+      "points": [[-266.7, -266.7, 8.0]],
+      "width": 760.0,
+      "edge": 110.0
+    },
+    "noise-5": {
+      "kind": "noise",
+      "note": "Uneven ground everywhere",
+      "height": 1.2,
+      "scale": 22.0,
+      "seed": 5
+    },
+    "hill-6": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [70.1, -167.2],
+      "height": -4.0,
+      "radius": 24.2,
+      "flat_radius": 9.7
+    },
+    "hill-7": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [2.3, -92.9],
+      "height": -4.0,
+      "radius": 24.8,
+      "flat_radius": 9.9
+    },
+    "hill-8": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [10.8, 3.4],
+      "height": -4.0,
+      "radius": 20.2,
+      "flat_radius": 8.1
+    },
+    "hill-9": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-156.5, 23.0],
+      "height": -4.0,
+      "radius": 25.7,
+      "flat_radius": 10.3
+    },
+    "hill-10": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-254.0, 37.6],
+      "height": -4.0,
+      "radius": 29.5,
+      "flat_radius": 11.8
+    },
+    "hill-11": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-328.5, 100.1],
+      "height": -4.0,
+      "radius": 18.2,
+      "flat_radius": 7.3
+    },
+    "hill-12": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-393.6, 6.9],
+      "height": -4.0,
+      "radius": 16.8,
+      "flat_radius": 6.7
+    },
+    "hill-13": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-463.5, -13.2],
+      "height": -4.0,
+      "radius": 16.4,
+      "flat_radius": 6.6
+    },
+    "hill-14": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-559.6, -73.3],
+      "height": -4.0,
+      "radius": 27.8,
+      "flat_radius": 11.1
+    },
+    "hill-15": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-612.1, -176.2],
+      "height": -4.0,
+      "radius": 23.0,
+      "flat_radius": 9.2
+    },
+    "hill-16": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-639.6, -263.4],
+      "height": -4.0,
+      "radius": 19.9,
+      "flat_radius": 8.0
+    },
+    "hill-17": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-645.8, -422.3],
+      "height": -4.0,
+      "radius": 27.8,
+      "flat_radius": 11.1
+    },
+    "hill-18": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-592.2, -458.5],
+      "height": -4.0,
+      "radius": 19.2,
+      "flat_radius": 7.7
+    },
+    "hill-19": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-505.6, -496.9],
+      "height": -4.0,
+      "radius": 26.7,
+      "flat_radius": 10.7
+    },
+    "hill-20": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-386.5, -589.2],
+      "height": -4.0,
+      "radius": 21.4,
+      "flat_radius": 8.6
+    },
+    "hill-21": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-295.1, -671.1],
+      "height": -4.0,
+      "radius": 16.0,
+      "flat_radius": 6.4
+    },
+    "hill-22": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-193.4, -581.4],
+      "height": -4.0,
+      "radius": 22.6,
+      "flat_radius": 9.0
+    },
+    "hill-23": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-105.3, -641.2],
+      "height": -4.0,
+      "radius": 17.0,
+      "flat_radius": 6.8
+    },
+    "hill-24": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-9.0, -531.2],
+      "height": -4.0,
+      "radius": 19.8,
+      "flat_radius": 7.9
+    },
+    "hill-25": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [-12.3, -443.1],
+      "height": -4.0,
+      "radius": 29.5,
+      "flat_radius": 11.8
+    },
+    "hill-26": {
+      "kind": "hill",
+      "note": "Hollow for a swamp pool, dry until water works",
+      "at": [91.3, -403.8],
+      "height": -4.0,
+      "radius": 19.4,
+      "flat_radius": 7.8
+    },
+    "hill-27": {
+      "kind": "hill",
+      "note": "The volcano",
+      "at": [-266.7, -266.7],
+      "height": 175.0,
+      "radius": 262.0,
+      "flat_radius": 92.0
+    },
+    "ridge-28": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-157.9, -216.0], [-115.1, -179.2], [-66.2, -164.6]],
+      "height": 16.0,
+      "width": 46.0
+    },
+    "ridge-29": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-235.6, -150.8], [-236.3, -94.4], [-216.1, -47.5]],
+      "height": 20.0,
+      "width": 46.0
+    },
+    "ridge-30": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-323.0, -160.7], [-362.0, -119.9], [-379.2, -71.8]],
+      "height": 14.0,
+      "width": 46.0
+    },
+    "ridge-31": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-381.5, -231.6], [-437.9, -230.3], [-484.0, -208.5]],
+      "height": 22.0,
+      "width": 46.0
+    },
+    "ridge-32": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-375.5, -317.4], [-418.3, -354.2], [-467.2, -368.8]],
+      "height": 16.0,
+      "width": 46.0
+    },
+    "ridge-33": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-307.7, -379.5], [-312.0, -435.7], [-336.2, -480.7]],
+      "height": 20.0,
+      "width": 46.0
+    },
+    "ridge-34": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-221.7, -378.0], [-187.3, -422.6], [-175.2, -472.2]],
+      "height": 15.0,
+      "width": 46.0
+    },
+    "ridge-35": {
+      "kind": "ridge",
+      "note": "Rib down the flank",
+      "points": [[-157.9, -317.4], [-102.3, -326.6], [-59.6, -354.6]],
+      "height": 18.0,
+      "width": 46.0
+    },
+    "hill-36": {
+      "kind": "hill",
+      "note": "Crater",
+      "at": [-266.7, -266.7],
+      "height": -72.0,
+      "radius": 90.0,
+      "flat_radius": 38.0
+    },
+    "noise-37": {
+      "kind": "noise",
+      "note": "Broken ground",
+      "height": 2.0,
+      "scale": 16.0,
+      "seed": 37
+    },
+    "level-38": {
+      "kind": "level",
+      "note": "Way up, winding round to the rim",
+      "points": [[-4.7, -266.7, 10.0], [-17.4, -209.7, 16.5], [-42.1, -158.3, 22.9], [-76.9, -114.9, 29.4], [-119.4, -81.3, 35.8], [-167.2, -58.8, 42.3], [-217.4, -48.0, 48.8], [-267.4, -48.9, 55.2], [-314.6, -60.6, 61.7], [-356.5, -82.2, 68.2], [-391.5, -111.8, 74.6], [-417.9, -147.4, 81.1], [-435.0, -186.8, 87.5], [-442.4, -227.7, 94.0], [-440.4, -267.9, 100.5], [-429.6, -305.1, 106.9], [-411.3, -337.7, 113.4], [-386.9, -364.2, 119.8], [-358.3, -383.6, 126.3], [-327.2, -395.3, 132.8], [-295.7, -399.4, 139.2], [-265.4, -396.2, 145.7], [-238.0, -386.5, 152.2], [-214.8, -371.5, 158.6], [-196.7, -352.4, 165.1], [-184.4, -330.8, 171.5], [-177.9, -308.1, 178.0]],
+      "width": 11.0,
+      "edge": 13.0
+    },
+    "level-39": {
+      "kind": "level",
+      "note": "Way down into the crater",
+      "points": [[-177.9, -308.1, 178.0], [-176.0, -272.2, 171.5], [-187.1, -240.8, 165.0], [-207.6, -218.0, 158.5], [-233.0, -206.0, 152.0], [-258.6, -204.9, 145.5], [-280.0, -213.2, 139.0], [-294.6, -227.6, 132.5], [-301.0, -244.4, 126.0], [-299.8, -260.0, 119.5], [-296.2, -271.9, 113.0]],
+      "width": 8.0,
+      "edge": 7.0
+    },
+    "paint-40": {
+      "kind": "paint",
+      "texture": "tileset/wetlands/wetlandsgrassdark01.blp",
+      "area": [[322.7, -266.7], [297.0, -192.5], [280.2, -120.2], [258.2, -49.3], [219.8, 14.2], [175.3, 72.4], [141.4, 141.4], [114.8, 230.4], [73.2, 321.9], [2.0, 382.1], [-89.3, 395.3], [-181.7, 378.8], [-266.7, 358.8], [-346.5, 339.7], [-420.5, 307.4], [-483.9, 257.7], [-540.7, 207.9], [-605.0, 174.1], [-681.9, 148.5], [-754.0, 107.2], [-798.4, 40.3], [-815.4, -39.4], [-830.0, -115.8], [-861.1, -188.4], [-897.3, -266.7], [-912.6, -351.7], [-898.2, -435.9], [-869.0, -516.2], [-836.8, -595.8], [-792.6, -670.2], [-721.3, -721.3], [-627.9, -737.5], [-536.8, -734.6], [-464.8, -745.0], [-405.1, -783.1], [-341.0, -830.8], [-266.7, -861.2], [-187.3, -869.8], [-104.8, -871.0], [-17.1, -869.4], [69.3, -848.7], [137.7, -793.8], [180.8, -714.2], [213.9, -635.4], [258.1, -569.7], [311.7, -506.3], [348.4, -431.5], [348.5, -347.7]],
+      "edge": 35.0
+    },
+    "paint-41": {
+      "kind": "paint",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark01.blp",
+      "area": [[200.7, -266.7], [171.0, -209.1], [140.6, -157.6], [123.9, -104.9], [112.7, -47.7], [87.0, 4.7], [39.9, 39.9], [-16.1, 59.8], [-66.6, 79.8], [-111.1, 109.0], [-157.9, 139.3], [-210.7, 158.4], [-266.7, 168.1], [-325.6, 180.8], [-391.1, 197.7], [-460.2, 200.5], [-519.1, 170.5], [-556.2, 110.6], [-576.6, 43.2], [-596.0, -14.0], [-621.1, -62.1], [-643.4, -110.7], [-655.0, -162.6], [-662.9, -214.5], [-679.3, -266.7], [-701.4, -323.9], [-709.4, -385.3], [-689.1, -441.7], [-649.4, -487.7], [-611.2, -531.0], [-582.4, -582.4], [-551.9, -638.3], [-506.6, -682.3], [-447.8, -704.0], [-385.7, -710.7], [-325.6, -714.1], [-266.7, -711.9], [-210.7, -691.7], [-163.4, -652.3], [-123.5, -612.5], [-79.1, -591.6], [-20.5, -587.6], [45.6, -579.0], [102.1, -549.7], [141.0, -502.1], [169.6, -447.4], [195.0, -390.4], [209.6, -329.4]],
+      "edge": 35.0
+    },
+    "paint-42": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[70.1, -167.2]],
+      "width": 24.2,
+      "edge": 14.5
+    },
+    "paint-43": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[2.3, -92.9]],
+      "width": 24.8,
+      "edge": 14.9
+    },
+    "paint-44": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[10.8, 3.4]],
+      "width": 20.2,
+      "edge": 12.1
+    },
+    "paint-45": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-156.5, 23.0]],
+      "width": 25.7,
+      "edge": 15.4
+    },
+    "paint-46": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-254.0, 37.6]],
+      "width": 29.5,
+      "edge": 17.7
+    },
+    "paint-47": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-328.5, 100.1]],
+      "width": 18.2,
+      "edge": 10.9
+    },
+    "paint-48": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-393.6, 6.9]],
+      "width": 16.8,
+      "edge": 10.1
+    },
+    "paint-49": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-463.5, -13.2]],
+      "width": 16.4,
+      "edge": 9.9
+    },
+    "paint-50": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-559.6, -73.3]],
+      "width": 27.8,
+      "edge": 16.7
+    },
+    "paint-51": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-612.1, -176.2]],
+      "width": 23.0,
+      "edge": 13.8
+    },
+    "paint-52": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-639.6, -263.4]],
+      "width": 19.9,
+      "edge": 11.9
+    },
+    "paint-53": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-645.8, -422.3]],
+      "width": 27.8,
+      "edge": 16.7
+    },
+    "paint-54": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-592.2, -458.5]],
+      "width": 19.2,
+      "edge": 11.5
+    },
+    "paint-55": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-505.6, -496.9]],
+      "width": 26.7,
+      "edge": 16.0
+    },
+    "paint-56": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-386.5, -589.2]],
+      "width": 21.4,
+      "edge": 12.8
+    },
+    "paint-57": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-295.1, -671.1]],
+      "width": 16.0,
+      "edge": 9.6
+    },
+    "paint-58": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-193.4, -581.4]],
+      "width": 22.6,
+      "edge": 13.5
+    },
+    "paint-59": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-105.3, -641.2]],
+      "width": 17.0,
+      "edge": 10.2
+    },
+    "paint-60": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-9.0, -531.2]],
+      "width": 19.8,
+      "edge": 11.9
+    },
+    "paint-61": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[-12.3, -443.1]],
+      "width": 29.5,
+      "edge": 17.7
+    },
+    "paint-62": {
+      "kind": "paint",
+      "note": "Bare mud in a hollow",
+      "texture": "tileset/swamp of sorrows/swampsorrowsmuckdark03.blp",
+      "points": [[91.3, -403.8]],
+      "width": 19.4,
+      "edge": 11.7
+    },
+    "paint-63": {
+      "kind": "paint",
+      "note": "Ash on the volcano",
+      "texture": "tileset/burningstepps/burningsteppsash01.blp",
+      "area": [[17.0, -266.7], [12.8, -229.9], [-4.0, -196.3], [-24.7, -166.5], [-42.9, -137.5], [-60.2, -108.3], [-82.0, -82.0], [-109.7, -62.0], [-139.8, -46.9], [-169.6, -32.4], [-200.2, -18.7], [-233.0, -10.8], [-266.7, -12.2], [-299.3, -18.7], [-332.0, -23.0], [-367.3, -23.7], [-404.6, -27.8], [-438.6, -42.6], [-465.1, -68.3], [-485.0, -99.2], [-501.2, -131.3], [-513.0, -164.7], [-516.8, -199.7], [-512.6, -234.3], [-507.0, -266.7], [-506.7, -298.3], [-510.1, -331.9], [-508.8, -367.0], [-496.7, -399.5], [-475.9, -427.3], [-452.5, -452.5], [-428.6, -477.8], [-401.8, -500.7], [-370.2, -516.5], [-335.9, -524.8], [-301.4, -530.4], [-266.7, -536.2], [-231.0, -538.2], [-196.4, -529.1], [-166.8, -507.8], [-142.6, -481.6], [-119.6, -458.4], [-94.6, -438.8], [-69.3, -418.2], [-47.4, -393.3], [-28.9, -365.2], [-10.7, -335.3], [6.9, -302.7]],
+      "edge": 22.0
+    },
+    "paint-64": {
+      "kind": "paint",
+      "note": "Rock where it is steep",
+      "texture": "tileset/burningstepps/burningsteppsrock01.blp",
+      "area": [[17.0, -266.7], [12.8, -229.9], [-4.0, -196.3], [-24.7, -166.5], [-42.9, -137.5], [-60.2, -108.3], [-82.0, -82.0], [-109.7, -62.0], [-139.8, -46.9], [-169.6, -32.4], [-200.2, -18.7], [-233.0, -10.8], [-266.7, -12.2], [-299.3, -18.7], [-332.0, -23.0], [-367.3, -23.7], [-404.6, -27.8], [-438.6, -42.6], [-465.1, -68.3], [-485.0, -99.2], [-501.2, -131.3], [-513.0, -164.7], [-516.8, -199.7], [-512.6, -234.3], [-507.0, -266.7], [-506.7, -298.3], [-510.1, -331.9], [-508.8, -367.0], [-496.7, -399.5], [-475.9, -427.3], [-452.5, -452.5], [-428.6, -477.8], [-401.8, -500.7], [-370.2, -516.5], [-335.9, -524.8], [-301.4, -530.4], [-266.7, -536.2], [-231.0, -538.2], [-196.4, -529.1], [-166.8, -507.8], [-142.6, -481.6], [-119.6, -458.4], [-94.6, -438.8], [-69.3, -418.2], [-47.4, -393.3], [-28.9, -365.2], [-10.7, -335.3], [6.9, -302.7]],
+      "edge": 10.0,
+      "slope": [32.0, 46.0]
+    },
+    "paint-65": {
+      "kind": "paint",
+      "note": "Glowing ground at the bottom, until lava works",
+      "texture": "tileset/burningstepps/burningsteppslava01.blp",
+      "points": [[-266.7, -266.7]],
+      "width": 52.0,
+      "edge": 14.0
+    },
+    "paint-66": {
+      "kind": "paint",
+      "note": "Road from the forest to the foot of the volcano",
+      "texture": "tileset/wetlands/wetlandsroad01.blp",
+      "points": [[563.3, -286.7], [453.3, -241.7], [353.3, -281.7], [253.3, -244.7], [163.3, -276.7], [83.3, -256.7], [18.3, -266.7]],
+      "width": 8.0,
+      "edge": 4.0
+    },
+    "paint-67": {
+      "kind": "paint",
+      "note": "Flowers in the forest",
+      "texture": "tileset/elwynn/elwynnflowerbase.blp",
+      "points": [[-1000.8, -70.0]],
+      "width": 45.0,
+      "edge": 35.0
+    },
+    "paint-68": {
+      "kind": "paint",
+      "note": "Flowers in the forest",
+      "texture": "tileset/elwynn/elwynnflowerbase.blp",
+      "points": [[83.3, -872.9]],
+      "width": 45.0,
+      "edge": 35.0
+    },
+    "paint-69": {
+      "kind": "paint",
+      "note": "Flowers in the forest",
+      "texture": "tileset/elwynn/elwynnflowerbase.blp",
+      "points": [[-919.2, -571.0]],
+      "width": 45.0,
+      "edge": 35.0
+    },
+    "paint-70": {
+      "kind": "paint",
+      "note": "Flowers in the forest",
+      "texture": "tileset/elwynn/elwynnflowerbase.blp",
+      "points": [[-611.8, 382.3]],
+      "width": 45.0,
+      "edge": 35.0
+    },
+    "paint-71": {
+      "kind": "paint",
+      "note": "Flowers in the forest",
+      "texture": "tileset/elwynn/elwynnflowerbase.blp",
+      "points": [[269.5, 183.3]],
+      "width": 45.0,
+      "edge": 35.0
+    },
+    "object-72": {
+      "kind": "object",
+      "note": "Vent on the crater floor",
+      "model": "world/azeroth/burningsteppes/passivedoodads/volcanicvents/volcanicventlarge01.m2",
+      "at": [-286.7, -252.7],
+      "scale": 1.3
+    },
+    "object-73": {
+      "kind": "object",
+      "note": "Vent on the crater floor",
+      "model": "world/azeroth/burningsteppes/passivedoodads/volcanicvents/volcanicventlarge01.m2",
+      "at": [-250.7, -286.7]
+    },
+    "object-74": {
+      "kind": "object",
+      "note": "Vent on the crater floor",
+      "model": "world/azeroth/burningsteppes/passivedoodads/volcanicvents/volcanicventmed01.m2",
+      "at": [-278.7, -290.7],
+      "scale": 1.2
+    },
+    "object-75": {
+      "kind": "object",
+      "note": "Smoke from the glowing ground",
+      "model": "world/azeroth/burningsteppes/passivedoodads/smoke/ashtreesmoke01.m2",
+      "at": [-262.7, -262.7],
+      "scale": 2.5
+    },
+    "object-76": {
+      "kind": "object",
+      "note": "Smoke from the glowing ground",
+      "model": "world/azeroth/burningsteppes/passivedoodads/smoke/ashtreesmoke01.m2",
+      "at": [-280.7, -274.7],
+      "scale": 1.8
+    },
+    "object-77": {
+      "kind": "object",
+      "note": "Smoke from the glowing ground",
+      "model": "world/azeroth/burningsteppes/passivedoodads/smoke/ashtreesmoke01.m2",
+      "at": [-254.7, -250.7],
+      "scale": 1.6
+    },
+    "scatter-78": {
+      "kind": "scatter",
+      "note": "Volcano: crags",
+      "models": [{
+        "model": "world/azeroth/burningsteppes/passivedoodads/cliffrocks/burningsteppscliffrock01.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/cliffrocks/burningsteppscliffrock02.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/cliffrocks/burningsteppscliffrock03.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/cliffrocks/burningsteppscliffrock04.m2"
+      }],
+      "area": [[-12.2, -266.7], [-16.0, -233.7], [-31.1, -203.6], [-49.6, -176.8], [-66.0, -150.8], [-81.5, -124.6], [-101.0, -101.0], [-125.8, -83.1], [-152.9, -69.5], [-179.7, -56.5], [-207.1, -44.2], [-236.5, -37.2], [-266.7, -38.4], [-296.0, -44.3], [-325.3, -48.1], [-357.0, -48.8], [-390.4, -52.5], [-420.9, -65.7], [-444.7, -88.7], [-462.5, -116.4], [-477.1, -145.3], [-487.7, -175.2], [-491.0, -206.6], [-487.2, -237.7], [-482.2, -266.7], [-482.0, -295.0], [-485.1, -325.2], [-483.9, -356.7], [-473.0, -385.8], [-454.4, -410.7], [-433.4, -433.4], [-412.0, -456.0], [-387.9, -476.5], [-359.5, -490.8], [-328.7, -498.2], [-297.8, -503.2], [-266.7, -508.4], [-234.6, -510.2], [-203.6, -502.1], [-177.1, -483.0], [-155.4, -459.5], [-134.8, -438.6], [-112.4, -421.0], [-89.7, -402.6], [-70.0, -380.3], [-53.4, -355.0], [-37.0, -328.2], [-21.3, -299.0]],
+      "density": 2.0,
+      "spacing": 26.0,
+      "clumping": 0.6,
+      "scale": [0.25, 0.6],
+      "max_slope": 60.0,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 78
+    },
+    "scatter-79": {
+      "kind": "scatter",
+      "note": "Volcano: vents",
+      "models": [{
+        "model": "world/azeroth/burningsteppes/passivedoodads/volcanicvents/volcanicventlarge01.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/volcanicvents/volcanicventmed01.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/volcanicvents/volcanicventsmall01.m2",
+        "share": 2.0
+      }],
+      "area": [[9.4, -266.7], [5.3, -230.9], [-11.0, -198.2], [-31.2, -169.1], [-48.9, -140.9], [-65.7, -112.5], [-86.9, -86.9], [-113.9, -67.5], [-143.2, -52.7], [-172.2, -38.7], [-202.0, -25.3], [-233.9, -17.7], [-266.7, -19.0], [-298.5, -25.3], [-330.3, -29.5], [-364.7, -30.2], [-400.9, -34.2], [-434.0, -48.6], [-459.8, -73.6], [-479.2, -103.6], [-495.0, -134.9], [-506.5, -167.4], [-510.1, -201.5], [-506.0, -235.2], [-500.6, -266.7], [-500.3, -297.5], [-503.6, -330.2], [-502.4, -364.3], [-490.6, -395.9], [-470.3, -423.0], [-447.6, -447.6], [-424.3, -472.1], [-398.2, -494.4], [-367.4, -509.8], [-334.0, -517.9], [-300.5, -523.3], [-266.7, -529.0], [-231.9, -531.0], [-198.3, -522.1], [-169.5, -501.4], [-145.9, -475.9], [-123.6, -453.2], [-99.2, -434.2], [-74.6, -414.1], [-53.3, -389.9], [-35.3, -362.6], [-17.5, -333.5], [-0.4, -301.8]],
+      "density": 5.0,
+      "spacing": 14.0,
+      "clumping": 0.8,
+      "max_slope": 58.0,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 79
+    },
+    "scatter-80": {
+      "kind": "scatter",
+      "note": "Volcano: burnt trees around the foot",
+      "models": [{
+        "model": "world/azeroth/burningsteppes/passivedoodads/trees/ashtree01.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/trees/ashtree02.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/trees/ashtree03.m2"
+      }, {
+        "model": "world/azeroth/burningsteppes/passivedoodads/trees/burningmidtree01.m2"
+      }],
+      "area": [[41.9, -266.7], [37.4, -226.7], [19.1, -190.1], [-3.5, -157.7], [-23.3, -126.1], [-42.1, -94.4], [-65.8, -65.8], [-95.9, -44.1], [-128.6, -27.6], [-161.1, -11.8], [-194.4, 3.1], [-230.1, 11.6], [-266.7, 10.1], [-302.2, 3.1], [-337.7, -1.6], [-376.2, -2.4], [-416.7, -6.9], [-453.7, -23.0], [-482.6, -50.8], [-504.2, -84.5], [-521.8, -119.4], [-534.7, -155.7], [-538.8, -193.8], [-534.2, -231.5], [-528.1, -266.7], [-527.8, -301.1], [-531.5, -337.7], [-530.1, -375.8], [-516.9, -411.1], [-494.3, -441.3], [-468.8, -468.8], [-442.9, -496.3], [-413.6, -521.2], [-379.3, -538.4], [-341.9, -547.5], [-304.5, -553.5], [-266.7, -559.9], [-227.8, -562.1], [-190.2, -552.2], [-158.0, -529.0], [-131.7, -500.5], [-106.7, -475.2], [-79.5, -453.9], [-52.0, -431.5], [-28.2, -404.4], [-8.0, -373.8], [11.8, -341.3], [31.0, -305.9], [41.9, -266.7], [-61.0, -266.7], [-68.3, -292.8], [-81.0, -316.5], [-94.3, -338.1], [-107.7, -358.5], [-123.6, -376.5], [-141.9, -391.5], [-160.1, -405.7], [-176.7, -422.6], [-194.3, -441.6], [-215.7, -457.0], [-240.8, -463.6], [-266.7, -462.2], [-291.9, -457.9], [-316.9, -453.9], [-341.7, -447.9], [-364.7, -436.4], [-384.1, -419.8], [-401.5, -401.5], [-418.4, -383.1], [-433.5, -363.0], [-442.3, -339.4], [-443.2, -314.0], [-440.7, -289.6], [-441.0, -266.7], [-445.0, -243.2], [-448.1, -218.1], [-445.3, -192.7], [-436.8, -168.5], [-425.0, -145.2], [-410.6, -122.8], [-391.4, -104.2], [-366.7, -93.5], [-339.7, -90.5], [-314.1, -90.0], [-290.4, -86.9], [-266.7, -82.2], [-242.3, -81.2], [-218.5, -86.8], [-196.3, -96.8], [-174.7, -107.3], [-152.8, -118.3], [-132.8, -132.8], [-117.0, -151.8], [-104.4, -173.0], [-91.2, -194.0], [-76.2, -215.7], [-64.0, -240.0], [-61.0, -266.7]],
+      "density": 7.0,
+      "spacing": 9.0,
+      "max_slope": 48.0,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 80
+    },
+    "scatter-81": {
+      "kind": "scatter",
+      "note": "Swamp: trees",
+      "models": [{
+        "model": "world/azeroth/swamposorrow/passivedoodads/trees/swampsorrowtree01.m2",
+        "share": 3.0
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/trees/swampsorrowtree02.m2",
+        "share": 3.0
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/trees/swampsorrowcanopytree03.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/trees/swampsorrowcanopytree04.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/trees/swampsorrowcanopytree05.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/trees/swampsorrowcanopytree06.m2"
+      }],
+      "area": [[200.7, -266.7], [171.0, -209.1], [140.6, -157.6], [123.9, -104.9], [112.7, -47.7], [87.0, 4.7], [39.9, 39.9], [-16.1, 59.8], [-66.6, 79.8], [-111.1, 109.0], [-157.9, 139.3], [-210.7, 158.4], [-266.7, 168.1], [-325.6, 180.8], [-391.1, 197.7], [-460.2, 200.5], [-519.1, 170.5], [-556.2, 110.6], [-576.6, 43.2], [-596.0, -14.0], [-621.1, -62.1], [-643.4, -110.7], [-655.0, -162.6], [-662.9, -214.5], [-679.3, -266.7], [-701.4, -323.9], [-709.4, -385.3], [-689.1, -441.7], [-649.4, -487.7], [-611.2, -531.0], [-582.4, -582.4], [-551.9, -638.3], [-506.6, -682.3], [-447.8, -704.0], [-385.7, -710.7], [-325.6, -714.1], [-266.7, -711.9], [-210.7, -691.7], [-163.4, -652.3], [-123.5, -612.5], [-79.1, -591.6], [-20.5, -587.6], [45.6, -579.0], [102.1, -549.7], [141.0, -502.1], [169.6, -447.4], [195.0, -390.4], [209.6, -329.4], [200.7, -266.7], [41.9, -266.7], [31.0, -305.9], [11.8, -341.3], [-8.0, -373.8], [-28.2, -404.4], [-52.0, -431.5], [-79.5, -453.9], [-106.7, -475.2], [-131.7, -500.5], [-158.0, -529.0], [-190.2, -552.2], [-227.8, -562.1], [-266.7, -559.9], [-304.5, -553.5], [-341.9, -547.5], [-379.3, -538.4], [-413.6, -521.2], [-442.9, -496.3], [-468.8, -468.8], [-494.3, -441.3], [-516.9, -411.1], [-530.1, -375.8], [-531.5, -337.7], [-527.8, -301.1], [-528.1, -266.7], [-534.2, -231.5], [-538.8, -193.8], [-534.7, -155.7], [-521.8, -119.4], [-504.2, -84.5], [-482.6, -50.8], [-453.7, -23.0], [-416.7, -6.9], [-376.2, -2.4], [-337.7, -1.6], [-302.2, 3.1], [-266.7, 10.1], [-230.1, 11.6], [-194.4, 3.1], [-161.1, -11.8], [-128.6, -27.6], [-95.9, -44.1], [-65.8, -65.8], [-42.1, -94.4], [-23.3, -126.1], [-3.5, -157.7], [19.1, -190.1], [37.4, -226.7], [41.9, -266.7]],
+      "density": 7.0,
+      "spacing": 10.0,
+      "clumping": 0.6,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 81
+    },
+    "scatter-82": {
+      "kind": "scatter",
+      "note": "Swamp: fallen logs, roots and bones",
+      "models": [{
+        "model": "world/azeroth/swamposorrow/passivedoodads/treelogs/swamptreelog01.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/treelogs/swamptreelog02.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/treelogs/swamptreelog03.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/treelogs/swamptreelog04.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/plants/swampsorrowroot01.m2",
+        "share": 2.0
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/plants/swampsorrowroot02.m2",
+        "share": 2.0
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/plants/swampsorrowroot03.m2",
+        "share": 2.0
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/swampbeastbones/swampbeastbone01.m2",
+        "share": 0.4
+      }],
+      "area": [[200.7, -266.7], [171.0, -209.1], [140.6, -157.6], [123.9, -104.9], [112.7, -47.7], [87.0, 4.7], [39.9, 39.9], [-16.1, 59.8], [-66.6, 79.8], [-111.1, 109.0], [-157.9, 139.3], [-210.7, 158.4], [-266.7, 168.1], [-325.6, 180.8], [-391.1, 197.7], [-460.2, 200.5], [-519.1, 170.5], [-556.2, 110.6], [-576.6, 43.2], [-596.0, -14.0], [-621.1, -62.1], [-643.4, -110.7], [-655.0, -162.6], [-662.9, -214.5], [-679.3, -266.7], [-701.4, -323.9], [-709.4, -385.3], [-689.1, -441.7], [-649.4, -487.7], [-611.2, -531.0], [-582.4, -582.4], [-551.9, -638.3], [-506.6, -682.3], [-447.8, -704.0], [-385.7, -710.7], [-325.6, -714.1], [-266.7, -711.9], [-210.7, -691.7], [-163.4, -652.3], [-123.5, -612.5], [-79.1, -591.6], [-20.5, -587.6], [45.6, -579.0], [102.1, -549.7], [141.0, -502.1], [169.6, -447.4], [195.0, -390.4], [209.6, -329.4], [200.7, -266.7], [17.0, -266.7], [6.9, -302.7], [-10.7, -335.3], [-28.9, -365.2], [-47.4, -393.3], [-69.3, -418.2], [-94.6, -438.8], [-119.6, -458.4], [-142.6, -481.6], [-166.8, -507.8], [-196.4, -529.1], [-231.0, -538.2], [-266.7, -536.2], [-301.4, -530.4], [-335.9, -524.8], [-370.2, -516.5], [-401.8, -500.7], [-428.6, -477.8], [-452.5, -452.5], [-475.9, -427.3], [-496.7, -399.5], [-508.8, -367.0], [-510.1, -331.9], [-506.7, -298.3], [-507.0, -266.7], [-512.6, -234.3], [-516.8, -199.7], [-513.0, -164.7], [-501.2, -131.3], [-485.0, -99.2], [-465.1, -68.3], [-438.6, -42.6], [-404.6, -27.8], [-367.3, -23.7], [-332.0, -23.0], [-299.3, -18.7], [-266.7, -12.2], [-233.0, -10.8], [-200.2, -18.7], [-169.6, -32.4], [-139.8, -46.9], [-109.7, -62.0], [-82.0, -82.0], [-60.2, -108.3], [-42.9, -137.5], [-24.7, -166.5], [-4.0, -196.3], [12.8, -229.9], [17.0, -266.7]],
+      "density": 3.0,
+      "spacing": 12.0,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 82
+    },
+    "scatter-83": {
+      "kind": "scatter",
+      "note": "Swamp: plants",
+      "models": [{
+        "model": "world/azeroth/swamposorrow/passivedoodads/plants/swampplant03.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/plants/swampplant04.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/plants/swampplant05.m2"
+      }, {
+        "model": "world/azeroth/swamposorrow/passivedoodads/plants/swampsorrowplant02.m2"
+      }],
+      "area": [[200.7, -266.7], [171.0, -209.1], [140.6, -157.6], [123.9, -104.9], [112.7, -47.7], [87.0, 4.7], [39.9, 39.9], [-16.1, 59.8], [-66.6, 79.8], [-111.1, 109.0], [-157.9, 139.3], [-210.7, 158.4], [-266.7, 168.1], [-325.6, 180.8], [-391.1, 197.7], [-460.2, 200.5], [-519.1, 170.5], [-556.2, 110.6], [-576.6, 43.2], [-596.0, -14.0], [-621.1, -62.1], [-643.4, -110.7], [-655.0, -162.6], [-662.9, -214.5], [-679.3, -266.7], [-701.4, -323.9], [-709.4, -385.3], [-689.1, -441.7], [-649.4, -487.7], [-611.2, -531.0], [-582.4, -582.4], [-551.9, -638.3], [-506.6, -682.3], [-447.8, -704.0], [-385.7, -710.7], [-325.6, -714.1], [-266.7, -711.9], [-210.7, -691.7], [-163.4, -652.3], [-123.5, -612.5], [-79.1, -591.6], [-20.5, -587.6], [45.6, -579.0], [102.1, -549.7], [141.0, -502.1], [169.6, -447.4], [195.0, -390.4], [209.6, -329.4], [200.7, -266.7], [17.0, -266.7], [6.9, -302.7], [-10.7, -335.3], [-28.9, -365.2], [-47.4, -393.3], [-69.3, -418.2], [-94.6, -438.8], [-119.6, -458.4], [-142.6, -481.6], [-166.8, -507.8], [-196.4, -529.1], [-231.0, -538.2], [-266.7, -536.2], [-301.4, -530.4], [-335.9, -524.8], [-370.2, -516.5], [-401.8, -500.7], [-428.6, -477.8], [-452.5, -452.5], [-475.9, -427.3], [-496.7, -399.5], [-508.8, -367.0], [-510.1, -331.9], [-506.7, -298.3], [-507.0, -266.7], [-512.6, -234.3], [-516.8, -199.7], [-513.0, -164.7], [-501.2, -131.3], [-485.0, -99.2], [-465.1, -68.3], [-438.6, -42.6], [-404.6, -27.8], [-367.3, -23.7], [-332.0, -23.0], [-299.3, -18.7], [-266.7, -12.2], [-233.0, -10.8], [-200.2, -18.7], [-169.6, -32.4], [-139.8, -46.9], [-109.7, -62.0], [-82.0, -82.0], [-60.2, -108.3], [-42.9, -137.5], [-24.7, -166.5], [-4.0, -196.3], [12.8, -229.9], [17.0, -266.7]],
+      "density": 28.0,
+      "spacing": 2.0,
+      "clumping": 0.9,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 83
+    },
+    "scatter-84": {
+      "kind": "scatter",
+      "note": "Wetlands: scattered trees",
+      "models": [{
+        "model": "world/khazmodan/wetlands/passivedoodads/trees/wetlandtree05.m2"
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/trees/wetlandtree06.m2"
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/trees/wetlandtree03.m2",
+        "share": 2.0
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/trees/wetlandstreestump02.m2",
+        "share": 0.6
+      }],
+      "area": [[322.7, -266.7], [297.0, -192.5], [280.2, -120.2], [258.2, -49.3], [219.8, 14.2], [175.3, 72.4], [141.4, 141.4], [114.8, 230.4], [73.2, 321.9], [2.0, 382.1], [-89.3, 395.3], [-181.7, 378.8], [-266.7, 358.8], [-346.5, 339.7], [-420.5, 307.4], [-483.9, 257.7], [-540.7, 207.9], [-605.0, 174.1], [-681.9, 148.5], [-754.0, 107.2], [-798.4, 40.3], [-815.4, -39.4], [-830.0, -115.8], [-861.1, -188.4], [-897.3, -266.7], [-912.6, -351.7], [-898.2, -435.9], [-869.0, -516.2], [-836.8, -595.8], [-792.6, -670.2], [-721.3, -721.3], [-627.9, -737.5], [-536.8, -734.6], [-464.8, -745.0], [-405.1, -783.1], [-341.0, -830.8], [-266.7, -861.2], [-187.3, -869.8], [-104.8, -871.0], [-17.1, -869.4], [69.3, -848.7], [137.7, -793.8], [180.8, -714.2], [213.9, -635.4], [258.1, -569.7], [311.7, -506.3], [348.4, -431.5], [348.5, -347.7], [322.7, -266.7], [200.7, -266.7], [209.6, -329.4], [195.0, -390.4], [169.6, -447.4], [141.0, -502.1], [102.1, -549.7], [45.6, -579.0], [-20.5, -587.6], [-79.1, -591.6], [-123.5, -612.5], [-163.4, -652.3], [-210.7, -691.7], [-266.7, -711.9], [-325.6, -714.1], [-385.7, -710.7], [-447.8, -704.0], [-506.6, -682.3], [-551.9, -638.3], [-582.4, -582.4], [-611.2, -531.0], [-649.4, -487.7], [-689.1, -441.7], [-709.4, -385.3], [-701.4, -323.9], [-679.3, -266.7], [-662.9, -214.5], [-655.0, -162.6], [-643.4, -110.7], [-621.1, -62.1], [-596.0, -14.0], [-576.6, 43.2], [-556.2, 110.6], [-519.1, 170.5], [-460.2, 200.5], [-391.1, 197.7], [-325.6, 180.8], [-266.7, 168.1], [-210.7, 158.4], [-157.9, 139.3], [-111.1, 109.0], [-66.6, 79.8], [-16.1, 59.8], [39.9, 39.9], [87.0, 4.7], [112.7, -47.7], [123.9, -104.9], [140.6, -157.6], [171.0, -209.1], [200.7, -266.7]],
+      "density": 3.0,
+      "spacing": 16.0,
+      "clumping": 0.8,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 84
+    },
+    "scatter-85": {
+      "kind": "scatter",
+      "note": "Wetlands: shrubs and reeds",
+      "models": [{
+        "model": "world/khazmodan/wetlands/passivedoodads/bushes/wetlandshrub01.m2"
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/bushes/wetlandshrub02.m2"
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/bushes/wetlandshrub03.m2"
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/bushes/wetlandgrass01.m2",
+        "share": 2.0
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/bushes/wetlandgrass02.m2",
+        "share": 2.0
+      }, {
+        "model": "world/khazmodan/wetlands/passivedoodads/bushes/wetlandgrass03.m2",
+        "share": 2.0
+      }],
+      "area": [[322.7, -266.7], [297.0, -192.5], [280.2, -120.2], [258.2, -49.3], [219.8, 14.2], [175.3, 72.4], [141.4, 141.4], [114.8, 230.4], [73.2, 321.9], [2.0, 382.1], [-89.3, 395.3], [-181.7, 378.8], [-266.7, 358.8], [-346.5, 339.7], [-420.5, 307.4], [-483.9, 257.7], [-540.7, 207.9], [-605.0, 174.1], [-681.9, 148.5], [-754.0, 107.2], [-798.4, 40.3], [-815.4, -39.4], [-830.0, -115.8], [-861.1, -188.4], [-897.3, -266.7], [-912.6, -351.7], [-898.2, -435.9], [-869.0, -516.2], [-836.8, -595.8], [-792.6, -670.2], [-721.3, -721.3], [-627.9, -737.5], [-536.8, -734.6], [-464.8, -745.0], [-405.1, -783.1], [-341.0, -830.8], [-266.7, -861.2], [-187.3, -869.8], [-104.8, -871.0], [-17.1, -869.4], [69.3, -848.7], [137.7, -793.8], [180.8, -714.2], [213.9, -635.4], [258.1, -569.7], [311.7, -506.3], [348.4, -431.5], [348.5, -347.7], [322.7, -266.7], [200.7, -266.7], [209.6, -329.4], [195.0, -390.4], [169.6, -447.4], [141.0, -502.1], [102.1, -549.7], [45.6, -579.0], [-20.5, -587.6], [-79.1, -591.6], [-123.5, -612.5], [-163.4, -652.3], [-210.7, -691.7], [-266.7, -711.9], [-325.6, -714.1], [-385.7, -710.7], [-447.8, -704.0], [-506.6, -682.3], [-551.9, -638.3], [-582.4, -582.4], [-611.2, -531.0], [-649.4, -487.7], [-689.1, -441.7], [-709.4, -385.3], [-701.4, -323.9], [-679.3, -266.7], [-662.9, -214.5], [-655.0, -162.6], [-643.4, -110.7], [-621.1, -62.1], [-596.0, -14.0], [-576.6, 43.2], [-556.2, 110.6], [-519.1, 170.5], [-460.2, 200.5], [-391.1, 197.7], [-325.6, 180.8], [-266.7, 168.1], [-210.7, 158.4], [-157.9, 139.3], [-111.1, 109.0], [-66.6, 79.8], [-16.1, 59.8], [39.9, 39.9], [87.0, 4.7], [112.7, -47.7], [123.9, -104.9], [140.6, -157.6], [171.0, -209.1], [200.7, -266.7]],
+      "edge": 10.0,
+      "density": 40.0,
+      "spacing": 2.0,
+      "clumping": 0.9,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 85
+    },
+    "scatter-86": {
+      "kind": "scatter",
+      "note": "Forest: boulders",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/cliffrocks/elwynncliffrock01.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/cliffrocks/elwynncliffrock02.m2"
+      }],
+      "area": [[563.3, -266.7], [563.3, 563.3], [-1096.7, 563.3], [-1096.7, -1096.7], [563.3, -1096.7], [563.3, -266.7], [322.7, -266.7], [348.5, -347.7], [348.4, -431.5], [311.7, -506.3], [258.1, -569.7], [213.9, -635.4], [180.8, -714.2], [137.7, -793.8], [69.3, -848.7], [-17.1, -869.4], [-104.8, -871.0], [-187.3, -869.8], [-266.7, -861.2], [-341.0, -830.8], [-405.1, -783.1], [-464.8, -745.0], [-536.8, -734.6], [-627.9, -737.5], [-721.3, -721.3], [-792.6, -670.2], [-836.8, -595.8], [-869.0, -516.2], [-898.2, -435.9], [-912.6, -351.7], [-897.3, -266.7], [-861.1, -188.4], [-830.0, -115.8], [-815.4, -39.4], [-798.4, 40.3], [-754.0, 107.2], [-681.9, 148.5], [-605.0, 174.1], [-540.7, 207.9], [-483.9, 257.7], [-420.5, 307.4], [-346.5, 339.7], [-266.7, 358.8], [-181.7, 378.8], [-89.3, 395.3], [2.0, 382.1], [73.2, 321.9], [114.8, 230.4], [141.4, 141.4], [175.3, 72.4], [219.8, 14.2], [258.2, -49.3], [280.2, -120.2], [297.0, -192.5], [322.7, -266.7]],
+      "density": 0.6,
+      "spacing": 30.0,
+      "scale": [0.4, 1.0],
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 86
+    },
+    "scatter-87": {
+      "kind": "scatter",
+      "note": "Forest: trees",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy01.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy02.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy04.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreemid01.m2",
+        "share": 2.0
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/stumps/elwynntreestump01.m2",
+        "share": 0.2
+      }],
+      "area": [[563.3, -266.7], [563.3, 563.3], [-1096.7, 563.3], [-1096.7, -1096.7], [563.3, -1096.7], [563.3, -266.7], [322.7, -266.7], [348.5, -347.7], [348.4, -431.5], [311.7, -506.3], [258.1, -569.7], [213.9, -635.4], [180.8, -714.2], [137.7, -793.8], [69.3, -848.7], [-17.1, -869.4], [-104.8, -871.0], [-187.3, -869.8], [-266.7, -861.2], [-341.0, -830.8], [-405.1, -783.1], [-464.8, -745.0], [-536.8, -734.6], [-627.9, -737.5], [-721.3, -721.3], [-792.6, -670.2], [-836.8, -595.8], [-869.0, -516.2], [-898.2, -435.9], [-912.6, -351.7], [-897.3, -266.7], [-861.1, -188.4], [-830.0, -115.8], [-815.4, -39.4], [-798.4, 40.3], [-754.0, 107.2], [-681.9, 148.5], [-605.0, 174.1], [-540.7, 207.9], [-483.9, 257.7], [-420.5, 307.4], [-346.5, 339.7], [-266.7, 358.8], [-181.7, 378.8], [-89.3, 395.3], [2.0, 382.1], [73.2, 321.9], [114.8, 230.4], [141.4, 141.4], [175.3, 72.4], [219.8, 14.2], [258.2, -49.3], [280.2, -120.2], [297.0, -192.5], [322.7, -266.7]],
+      "edge": 25.0,
+      "density": 11.0,
+      "spacing": 5.0,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 87
+    },
+    "scatter-88": {
+      "kind": "scatter",
+      "note": "Forest: undergrowth",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/bush/elwynnbush09.m2"
+      }],
+      "area": [[563.3, -266.7], [563.3, 563.3], [-1096.7, 563.3], [-1096.7, -1096.7], [563.3, -1096.7], [563.3, -266.7], [322.7, -266.7], [348.5, -347.7], [348.4, -431.5], [311.7, -506.3], [258.1, -569.7], [213.9, -635.4], [180.8, -714.2], [137.7, -793.8], [69.3, -848.7], [-17.1, -869.4], [-104.8, -871.0], [-187.3, -869.8], [-266.7, -861.2], [-341.0, -830.8], [-405.1, -783.1], [-464.8, -745.0], [-536.8, -734.6], [-627.9, -737.5], [-721.3, -721.3], [-792.6, -670.2], [-836.8, -595.8], [-869.0, -516.2], [-898.2, -435.9], [-912.6, -351.7], [-897.3, -266.7], [-861.1, -188.4], [-830.0, -115.8], [-815.4, -39.4], [-798.4, 40.3], [-754.0, 107.2], [-681.9, 148.5], [-605.0, 174.1], [-540.7, 207.9], [-483.9, 257.7], [-420.5, 307.4], [-346.5, 339.7], [-266.7, 358.8], [-181.7, 378.8], [-89.3, 395.3], [2.0, 382.1], [73.2, 321.9], [114.8, 230.4], [141.4, 141.4], [175.3, 72.4], [219.8, 14.2], [258.2, -49.3], [280.2, -120.2], [297.0, -192.5], [322.7, -266.7]],
+      "density": 11.0,
+      "spacing": 2.0,
+      "allowed_on": ["level-2", "level-4"],
+      "seed": 88
+    }
+  }
+}

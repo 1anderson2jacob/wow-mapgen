@@ -1,9 +1,11 @@
 mod adt;
 mod client;
 mod dbc;
+mod grass;
 mod ground;
 mod model;
 mod project;
+mod scatter;
 mod server;
 mod spec;
 mod terrain;
@@ -17,7 +19,8 @@ use std::path::Path;
 const USAGE: &str = "usage:
   wow-mapgen mcp <client folder> <project folder>
   wow-mapgen build <client folder> <project folder> <map>
-  wow-mapgen extract <client folder> <output folder> <file in client>...";
+  wow-mapgen extract <client folder> <output folder> <file in client>...
+  wow-mapgen survey <client folder> <file for the grass table>";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +35,12 @@ fn main() -> Result<()> {
         }
         ["extract", client, out, files @ ..] if !files.is_empty() => {
             Project::extract(Path::new(client), Path::new(out), files)
+        }
+        ["survey", client, table] => {
+            let (text, per_tile, per_chunk) = grass::survey(Path::new(client))?;
+            std::fs::write(table, text)?;
+            println!("Most models in one tile: {per_tile}, in one chunk: {per_chunk}");
+            Ok(())
         }
         _ => bail!(USAGE),
     }

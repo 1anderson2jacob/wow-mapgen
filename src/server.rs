@@ -23,8 +23,8 @@ use std::{fmt::Write, path::Path, sync::Mutex};
 
 const INSTRUCTIONS: &str = "\
 Builds World of Warcraft 3.3.5a maps. A map is a spec: a list of features (hill, ridge, noise, \
-level, paint, object) on one or more tiles. Change the spec with these tools, check the result \
-with inspect, find_route and view_map, then turn it into game files with build_map. No \
+level, paint, object, scatter) on one or more tiles. Change the spec with these tools, check \
+the result with inspect, find_route and view_map, then turn it into game files with build_map. No \
 screenshots are needed: the answers are computed from the same ground the files get.
 
 Positions are world coordinates in yards, as .gps shows them in game. x grows NORTH, y grows \
@@ -37,7 +37,11 @@ around [32, 32] are at the middle of the world.
 Features apply in the order they were added: a level flattens the hills before it, but a hill \
 added later sits on top of it. Every feature has a permanent id such as hill-3, which is never \
 reused. Ground nothing touches is flat at base_height and shows base_texture. Players can walk up \
-slopes of up to 50 degrees.";
+slopes of up to 50 degrees.
+
+A scatter is a forest or other group of models from one feature. Each thing in it has its own id, \
+such as scatter-7/8123.9044, that inspect shows and change_feature and remove_features accept. \
+Grass grows by itself on textures that have it; find_assets shows which do.";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -97,10 +101,12 @@ struct AddFeatures {
 #[serde(deny_unknown_fields)]
 struct ChangeFeature {
     map: String,
-    /// The feature's id, such as hill-3.
+    /// The feature's id, such as hill-3, or the id of one thing in a scatter,
+    /// such as scatter-7/8123.9044.
     id: String,
     /// The fields to replace, with the same names as in add_features. Lists are
-    /// replaced whole. null puts a field back to its default.
+    /// replaced whole. null puts a field back to its default. One thing in a
+    /// scatter has the fields at, model, facing, scale, raise and note.
     set: Map<String, Value>,
 }
 
@@ -108,6 +114,7 @@ struct ChangeFeature {
 #[serde(deny_unknown_fields)]
 struct RemoveFeatures {
     map: String,
+    /// Ids of features, or of single things in a scatter.
     ids: Vec<String>,
 }
 
@@ -138,6 +145,8 @@ enum Show {
     Walk,
     /// The texture that shows most at each spot.
     Texture,
+    /// What stands where, including everything the scatters place.
+    Objects,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -301,10 +310,29 @@ impl Server {
     }
 
     #[tool(
-        description = "Change some fields of one feature. It keeps its id and its place in the \
-                       order. Shows the feature before and after."
+        description = "Change some fields of one feature, or of one thing in a scatter. It keeps \
+                       its id and its place in the order. Shows it before and after."
     )]
     fn change_feature(&self, Parameters(p): Parameters<ChangeFeature>) -> Reply {
+        if p.id.contains('/') {
+            return self.run(|project| {
+                let mut spec = project.load(&p.map)?;
+                let before = project.things(&spec, &[&p.id])?.remove(0);
+                spec.change(&p.id, p.set)?;
+                spec.validate()?;
+                // Its id only works while it is on the map, so it has to stay there.
+                let after = project.things(&spec, &[&p.id]);
+                let after = after
+                    .context("with that change it is no longer there")?
+                    .remove(0);
+                project.save(&p.map, &spec)?;
+                let world = project.world(&spec)?.summary();
+                Ok(format!(
+                    "Changed {}.\nbefore: {before}\nafter: {after}\n\n{world}",
+                    p.id
+                ))
+            });
+        }
         self.edit(&p.map, |spec| {
             let before = spec.features.get(&p.id).cloned();
             spec.change(&p.id, p.set)?;
@@ -317,19 +345,34 @@ impl Server {
         })
     }
 
-    #[tool(description = "Remove features. Either all are removed or none.")]
+    #[tool(
+        description = "Remove features, or single things from a scatter. Either all are removed \
+                       or none."
+    )]
     fn remove_features(&self, Parameters(p): Parameters<RemoveFeatures>) -> Reply {
-        self.edit(&p.map, |spec| {
+        self.run(|project| {
             ensure!(!p.ids.is_empty(), "no ids given");
-            let mut out = String::from("Removed:");
-            for id in &p.ids {
-                let gone = spec
-                    .features
-                    .shift_remove(id)
-                    .with_context(|| format!("there is no feature {id}"))?;
-                write!(out, "\n{id}: {}", serde_json::to_string(&gone)?)?;
+            let mut spec = project.load(&p.map)?;
+            let ids = p.ids.iter().map(String::as_str);
+            let scattered: Vec<&str> = ids.filter(|id| id.contains('/')).collect();
+            // Only when needed, because it works out the whole map.
+            let mut things = vec![];
+            if !scattered.is_empty() {
+                things = project.things(&spec, &scattered)?;
             }
-            Ok(out)
+            let mut things = things.into_iter();
+            let mut out = String::from("Removed:");
+            for (i, id) in p.ids.iter().enumerate() {
+                ensure!(!p.ids[..i].contains(id), "{id} is listed twice");
+                let gone = match spec.features.get(id) {
+                    Some(feature) => serde_json::to_string(feature)?,
+                    None => things.next().unwrap_or_default(),
+                };
+                spec.remove(id)?;
+                write!(out, "\n{id}: {gone}")?;
+            }
+            project.save(&p.map, &spec)?;
+            Ok(format!("{out}\n\n{}", project.world(&spec)?.summary()))
         })
     }
 
@@ -453,7 +496,14 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
         .textures(x, y)
         .iter()
         .filter(|(_, share)| *share >= 0.005)
-        .map(|(t, share)| format!("{t} {:.0}%", share * 100.0))
+        .map(|(t, share)| {
+            let grass = if world.grass.models(t).is_empty() {
+                ""
+            } else {
+                " (grass)"
+            };
+            format!("{t} {:.0}%{grass}", share * 100.0)
+        })
         .collect();
     out += &format!("\n  textures: {}", textures.join(", "));
     let effects: Vec<String> = world
@@ -470,8 +520,12 @@ fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
             effects.join(", ")
         );
     }
-    for (o, d) in world.objects_near(x, y, 20.0).into_iter().take(5) {
+    let near = world.objects_near(x, y, 20.0);
+    for (o, d) in near.iter().take(5) {
         out += &format!("\n  {:.1} yd from {} ({})", d, o.id, o.path);
+    }
+    if near.len() > 5 {
+        out += &format!("\n  and {} more within 20 yd", near.len() - 5);
     }
     out + "\n"
 }
@@ -531,7 +585,7 @@ fn barrier_report(world: &World, b: &Barrier) -> String {
             .collect();
         out += &format!(", shaped by {}", ids.join(", "));
     }
-    let objects: Vec<&str> = b.objects.iter().map(|i| world.objects[*i].id).collect();
+    let objects: Vec<&str> = b.objects.iter().map(|i| &*world.objects[*i].id).collect();
     if !objects.is_empty() {
         out += &format!(", blocked by {}", objects.join(", "));
     }
@@ -610,20 +664,37 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
                     });
                     char::from(b'a' + (at % 26) as u8)
                 }
+                Show::Objects => '.',
             };
         }
     }
     // Objects are smaller than a character, so they get a mark of their own.
+    // Scattered things would hide everything else, so only one view has them.
     let mut marked = vec![];
-    for o in &world.objects {
+    let mut scattered = vec![0; world.scatters.len()];
+    let letter = |i: usize| char::from(b'a' + (i % 26) as u8);
+    // Backwards, so that objects end up on top.
+    for o in world.objects.iter().rev() {
         let row = (middle[0] + size / 2.0 - o.at[0]) / step;
         let col = (middle[1] + size / 2.0 - o.at[1]) / step;
         let inside = 0.0..COLUMNS as f64;
         if inside.contains(&row) && inside.contains(&col) {
+            let scatter = world
+                .scatters
+                .iter()
+                .position(|s| o.id.split_once('/').is_some_and(|(id, _)| id == s.id));
+            if let Some(i) = scatter {
+                scattered[i] += 1;
+                if matches!(show, Show::Objects) {
+                    grid[row as usize][col as usize] = letter(i);
+                }
+                continue;
+            }
             grid[row as usize][col as usize] = '*';
-            marked.push(o.id);
+            marked.push(o.id.as_str());
         }
     }
+    marked.reverse();
 
     let mut out = format!(
         "North is up, west is left. Each character is {step:.1} yd.\n\
@@ -646,6 +717,18 @@ fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) 
                 writeln!(out, "{} {t}", char::from(b'a' + (i % 26) as u8))?;
             }
         }
+        Show::Objects => {
+            for (i, s) in world.scatters.iter().enumerate() {
+                writeln!(out, "{} {}: {} in view", letter(i), s.id, scattered[i])?;
+            }
+        }
+    }
+    let hidden: usize = scattered.iter().sum();
+    if hidden > 0 && !matches!(show, Show::Objects) {
+        writeln!(
+            out,
+            "{hidden} scattered things aren't marked; show objects does"
+        )?;
     }
     if !marked.is_empty() {
         let more = marked.len().saturating_sub(20);

@@ -4,10 +4,11 @@
 //! Positions are world coordinates in yards, as `.gps` shows them in game:
 //! x grows north, y grows west, z is up.
 
+use crate::scatter;
 use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexMap;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{
     Map, Value,
     ser::{Formatter, PrettyFormatter},
@@ -59,6 +60,7 @@ pub enum Feature {
     Level(Level),
     Paint(Paint),
     Object(Object),
+    Scatter(Scatter),
 }
 
 /// Round hill added to the ground, or a basin if `height` is negative. Its
@@ -135,7 +137,8 @@ pub struct Level {
 }
 
 /// Paints a ground texture over what is there. Covers the whole map unless
-/// `points` or `slope` narrow it down.
+/// `area`, `points` or `slope` narrow it down. The texture also decides what
+/// grass grows there; find_assets lists it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Paint {
@@ -144,7 +147,11 @@ pub struct Paint {
     pub note: Option<String>,
     /// Texture path in the client, starting with tileset/.
     pub texture: String,
-    /// One [x, y] point for a disc, several for a strip.
+    /// Corners of an area, three or more [x, y] points. Use this or `points`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<Vec<[f64; 2]>>,
+    /// One [x, y] point for a disc, several for a strip such as a road.
+    /// Scatters keep off strips.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<Vec<[f64; 2]>>,
     /// Yards across the fully painted part. Only used with `points`.
@@ -181,6 +188,102 @@ pub struct Object {
     /// Yards above the ground. Negative sinks it in.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub raise: f64,
+}
+
+/// Fills an area with many models: a forest, bushes, loose rocks. Covers the
+/// whole map unless `area` or `points` narrow it down. Keeps off steep slopes,
+/// roads (levels, and paint strips of two or more points), solid objects and
+/// the solid things of earlier scatters, so add large rocks before trees.
+/// Each thing has its own id, such as scatter-7/8123.9044, which inspect shows
+/// and which change_feature and remove_features accept. Changing one, or
+/// anything around it, never moves the others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Scatter {
+    /// Why it is here, for whoever reads the spec later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Models to choose from. Use separate scatters for trees and for bushes,
+    /// since they need different density and spacing.
+    pub models: Vec<Choice>,
+    /// Corners of an area, three or more [x, y] points. Use this or `points`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<Vec<[f64; 2]>>,
+    /// One [x, y] point for a disc, several for a strip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<[f64; 2]>>,
+    /// Yards across the full part. Only used with `points`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub width: f64,
+    /// Yards beyond the area or strip over which it thins out.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub edge: f64,
+    /// Things per 100 x 100 yards. Blizzard's Elwynn Forest has 7 to 9 trees
+    /// and about as many bushes.
+    pub density: f64,
+    /// Least yards between two things of this scatter.
+    #[serde(default = "four", skip_serializing_if = "is_four")]
+    pub spacing: f64,
+    /// 0 spreads things evenly, 1 makes thickets and clearings.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
+    pub clumping: f64,
+    /// Smallest and largest scale.
+    #[serde(default = "usual_scale", skip_serializing_if = "is_usual_scale")]
+    pub scale: [f64; 2],
+    /// Yards above the ground. Negative sinks things in. On slopes, solid
+    /// things are sunk by themselves, so that no side floats.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub raise: f64,
+    /// Steepest ground to stand on, in degrees.
+    #[serde(default = "usual_slope", skip_serializing_if = "is_usual_slope")]
+    pub max_slope: f64,
+    /// Yards to leave free beside roads and solid objects.
+    #[serde(default = "two", skip_serializing_if = "is_two")]
+    pub clearance: f64,
+    /// Ids of levels and paint strips it may cover anyway.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_on: Vec<String>,
+    /// Same seed, same arrangement. Chosen for you if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
+    /// Things changed by hand, by the part of their id after the slash. Easier
+    /// to set with change_feature on the thing's own id.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub changes: IndexMap<String, Change>,
+    /// Things removed by hand. Take one off the list to bring it back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+}
+
+/// One of the models in a scatter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    /// Model path in the client, ending in .m2.
+    pub model: String,
+    /// How common it is next to the others: 2 is twice as common as 1.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub share: f64,
+}
+
+/// What was changed about one thing in a scatter. It stays where it is put,
+/// even on a road or a steep slope.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    /// Why, for whoever reads the spec later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facing: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raise: Option<f64>,
 }
 
 #[derive(Default)]
@@ -223,6 +326,36 @@ fn one() -> f64 {
 }
 fn is_one(v: &f64) -> bool {
     *v == 1.0
+}
+fn two() -> f64 {
+    2.0
+}
+fn is_two(v: &f64) -> bool {
+    *v == 2.0
+}
+fn four() -> f64 {
+    4.0
+}
+fn is_four(v: &f64) -> bool {
+    *v == 4.0
+}
+fn half() -> f64 {
+    0.5
+}
+fn is_half(v: &f64) -> bool {
+    *v == 0.5
+}
+fn usual_scale() -> [f64; 2] {
+    [0.8, 1.2]
+}
+fn is_usual_scale(v: &[f64; 2]) -> bool {
+    *v == usual_scale()
+}
+fn usual_slope() -> f64 {
+    35.0
+}
+fn is_usual_slope(v: &f64) -> bool {
+    *v == usual_slope()
 }
 
 /// The client accepts any case and both slashes, but the spec sticks to one
@@ -274,11 +407,17 @@ impl MapSpec {
     /// Every texture and model the map uses.
     pub fn assets(&self) -> Vec<&str> {
         let mut out = vec![self.base_texture.as_str()];
-        out.extend(self.features.values().filter_map(|f| match f {
-            Feature::Paint(p) => Some(p.texture.as_str()),
-            Feature::Object(o) => Some(o.model.as_str()),
-            _ => None,
-        }));
+        for feature in self.features.values() {
+            match feature {
+                Feature::Paint(p) => out.push(&p.texture),
+                Feature::Object(o) => out.push(&o.model),
+                Feature::Scatter(s) => {
+                    out.extend(s.models.iter().map(|m| m.model.as_str()));
+                    out.extend(s.changes.values().filter_map(|c| c.model.as_deref()));
+                }
+                _ => {}
+            }
+        }
         out.sort_unstable();
         out.dedup();
         out
@@ -287,8 +426,8 @@ impl MapSpec {
     /// Adds a feature at the end and returns its permanent id.
     pub fn add(&mut self, mut feature: Feature) -> String {
         self.last_feature += 1;
-        if let Feature::Noise(n) = &mut feature {
-            n.seed.get_or_insert(self.last_feature);
+        if let Some(seed) = feature.seed() {
+            seed.get_or_insert(self.last_feature);
         }
         feature.tidy();
         let id = format!("{}-{}", feature.kind(), self.last_feature);
@@ -296,9 +435,44 @@ impl MapSpec {
         id
     }
 
-    /// Replaces the given fields of a feature. A null puts a field back to its
-    /// default.
+    /// The scatter that a thing's id names, and the thing's own part of the id.
+    fn scatter_of<'a>(&mut self, id: &'a str) -> Result<Option<(&mut Scatter, &'a str)>> {
+        let Some((scatter, key)) = id.split_once('/') else {
+            return Ok(None);
+        };
+        match self.features.get_mut(scatter) {
+            Some(Feature::Scatter(s)) => Ok(Some((s, key))),
+            _ => bail!("there is no scatter {scatter}"),
+        }
+    }
+
+    /// Removes a feature, or one thing from a scatter.
+    pub fn remove(&mut self, id: &str) -> Result<()> {
+        if let Some((scatter, key)) = self.scatter_of(id)? {
+            scatter.changes.shift_remove(key);
+            scatter.removed.push(key.to_string());
+            return Ok(());
+        }
+        self.features
+            .shift_remove(id)
+            .map(|_| ())
+            .with_context(|| format!("there is no feature {id}"))
+    }
+
+    /// Replaces the given fields of a feature, or of one thing in a scatter. A
+    /// null puts a field back to its default.
     pub fn change(&mut self, id: &str, set: Map<String, Value>) -> Result<()> {
+        if let Some((scatter, key)) = self.scatter_of(id)? {
+            let old = scatter.changes.get(key).cloned().unwrap_or_default();
+            let mut new: Change = merge(&old, set).with_context(|| format!("changing {id}"))?;
+            new.model = new.model.map(|m| asset_path(&m));
+            if new == Change::default() {
+                scatter.changes.shift_remove(key);
+            } else {
+                scatter.changes.insert(key.to_string(), new);
+            }
+            return Ok(());
+        }
         let feature = self
             .features
             .get_mut(id)
@@ -307,20 +481,10 @@ impl MapSpec {
             !set.contains_key("kind"),
             "a feature's kind can't change: remove it and add a new one"
         );
-        let Value::Object(mut fields) = serde_json::to_value(&*feature)? else {
-            bail!("feature {id} is not an object");
-        };
-        for (key, value) in set {
-            if value.is_null() {
-                fields.remove(&key);
-            } else {
-                fields.insert(key, value);
-            }
-        }
-        let mut changed: Feature = serde_json::from_value(Value::Object(fields))
-            .with_context(|| format!("changing {id}"))?;
-        if let (Feature::Noise(new), Feature::Noise(old)) = (&mut changed, &*feature) {
-            new.seed = new.seed.or(old.seed);
+        let mut changed: Feature =
+            merge(&*feature, set).with_context(|| format!("changing {id}"))?;
+        if let (Some(new), Some(old)) = (changed.seed(), feature.seed()) {
+            *new = new.or(*old);
         }
         changed.tidy();
         *feature = changed;
@@ -378,12 +542,35 @@ impl MapSpec {
     }
 }
 
+/// `old` with some of its fields replaced. A null takes a field out.
+fn merge<T: Serialize + DeserializeOwned>(old: &T, set: Map<String, Value>) -> Result<T> {
+    let Value::Object(mut fields) = serde_json::to_value(old)? else {
+        bail!("only things with fields can change");
+    };
+    for (key, value) in set {
+        if value.is_null() {
+            fields.remove(&key);
+        } else {
+            fields.insert(key, value);
+        }
+    }
+    Ok(serde_json::from_value(Value::Object(fields))?)
+}
+
 /// The number in a validated feature id.
 pub fn number(id: &str) -> u32 {
     id.rsplit('-')
         .next()
         .and_then(|n| n.parse().ok())
         .expect("feature ids are validated")
+}
+
+fn check_model(path: &str) -> Result<()> {
+    ensure!(
+        path.starts_with("world/") && path.ends_with(".m2"),
+        "{path:?} is not a world model: expected world/....m2"
+    );
+    Ok(())
 }
 
 fn check_texture(path: &str) -> Result<()> {
@@ -403,6 +590,16 @@ impl Feature {
             Feature::Level(_) => "level",
             Feature::Paint(_) => "paint",
             Feature::Object(_) => "object",
+            Feature::Scatter(_) => "scatter",
+        }
+    }
+
+    /// The seed, for features that have one.
+    fn seed(&mut self) -> Option<&mut Option<u32>> {
+        match self {
+            Feature::Noise(n) => Some(&mut n.seed),
+            Feature::Scatter(s) => Some(&mut s.seed),
+            _ => None,
         }
     }
 
@@ -410,6 +607,12 @@ impl Feature {
         match self {
             Feature::Paint(p) => p.texture = asset_path(&p.texture),
             Feature::Object(o) => o.model = asset_path(&o.model),
+            Feature::Scatter(s) => {
+                let changed = s.changes.values_mut().filter_map(|c| c.model.as_mut());
+                for model in s.models.iter_mut().map(|m| &mut m.model).chain(changed) {
+                    *model = asset_path(model);
+                }
+            }
             _ => {}
         }
     }
@@ -444,17 +647,7 @@ impl Feature {
             }
             Feature::Paint(p) => {
                 check_texture(&p.texture)?;
-                match &p.points {
-                    Some(points) => {
-                        ensure!(!points.is_empty(), "points is empty");
-                        numbers.extend(flat(points));
-                        strip(p.width, p.edge)?;
-                    }
-                    None => ensure!(
-                        p.width == 0.0 && p.edge == 0.0,
-                        "width and edge only work together with points"
-                    ),
-                }
+                numbers.extend(outline(&p.area, &p.points, p.width, p.edge)?);
                 if let Some([from, to]) = p.slope {
                     ensure!(
                         0.0 <= from && from <= to && to <= 90.0,
@@ -469,12 +662,17 @@ impl Feature {
             Feature::Object(o) => {
                 numbers.extend(o.at);
                 numbers.extend([o.facing, o.raise]);
-                ensure!(
-                    o.model.starts_with("world/") && o.model.ends_with(".m2"),
-                    "{:?} is not a world model: expected world/....m2",
-                    o.model
-                );
-                ensure!((0.05..=20.0).contains(&o.scale), "scale must be 0.05 to 20");
+                check_model(&o.model)?;
+                check_scale(o.scale)?;
+            }
+            Feature::Scatter(s) => {
+                numbers.extend(outline(&s.area, &s.points, s.width, s.edge)?);
+                numbers.push(s.raise);
+                s.validate()?;
+                for change in s.changes.values() {
+                    numbers.extend(change.at.into_iter().flatten());
+                    numbers.extend(change.facing.into_iter().chain(change.raise));
+                }
             }
         }
         for v in numbers {
@@ -485,6 +683,106 @@ impl Feature {
         }
         Ok(())
     }
+}
+
+impl Scatter {
+    /// Checks everything but the coordinates.
+    fn validate(&self) -> Result<()> {
+        ensure!(!self.models.is_empty(), "a scatter needs at least 1 model");
+        for (i, choice) in self.models.iter().enumerate() {
+            check_model(&choice.model)?;
+            ensure!(
+                choice.share > 0.0 && choice.share <= 1000.0,
+                "share must be above 0 and at most 1000"
+            );
+            ensure!(
+                self.models[..i].iter().all(|m| m.model != choice.model),
+                "{} is listed twice; use share to make it more common",
+                choice.model
+            );
+        }
+        let [small, large] = self.scale;
+        ensure!(small <= large, "scale must be [smallest, largest]");
+        check_scale(small)?;
+        check_scale(large)?;
+        ensure!(
+            (1.0..=50.0).contains(&self.spacing),
+            "spacing must be 1 to 50 yards"
+        );
+        ensure!(self.density > 0.0, "density must be above 0");
+        let most = scatter::most(self.spacing);
+        ensure!(
+            self.density <= most,
+            "with {} yards of spacing there is room for a density of {most:.0} at most",
+            self.spacing
+        );
+        ensure!(
+            (0.0..=1.0).contains(&self.clumping),
+            "clumping must be 0 to 1"
+        );
+        ensure!(
+            (0.0..=90.0).contains(&self.max_slope),
+            "max_slope must be 0 to 90 degrees"
+        );
+        ensure!(
+            (0.0..=100.0).contains(&self.clearance),
+            "clearance must be 0 to 100 yards"
+        );
+        for key in self.changes.keys().chain(&self.removed) {
+            ensure!(
+                scatter::Spot::parse(key).is_some(),
+                "{key:?} is not the id of a thing in a scatter; they look like 8123.9044"
+            );
+        }
+        for change in self.changes.values() {
+            if let Some(model) = &change.model {
+                check_model(model)?;
+            }
+            if let Some(scale) = change.scale {
+                check_scale(scale)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_scale(scale: f64) -> Result<()> {
+    ensure!((0.05..=20.0).contains(&scale), "scale must be 0.05 to 20");
+    Ok(())
+}
+
+/// Checks what limits a feature to a part of the map. Returns the coordinates.
+fn outline(
+    area: &Option<Vec<[f64; 2]>>,
+    points: &Option<Vec<[f64; 2]>>,
+    width: f64,
+    edge: f64,
+) -> Result<Vec<f64>> {
+    let points = match (area, points) {
+        (Some(_), Some(_)) => bail!("use area or points, not both"),
+        (Some(area), None) => {
+            ensure!(area.len() >= 3, "an area needs at least 3 corners");
+            ensure!(width == 0.0, "width only works together with points");
+            ensure!(
+                (0.0..=64.0 * TILE).contains(&edge),
+                "edge can't be negative"
+            );
+            area
+        }
+        (None, Some(points)) => {
+            ensure!(!points.is_empty(), "points is empty");
+            strip(width, edge)?;
+            points
+        }
+        (None, None) => {
+            ensure!(
+                width == 0.0 && edge == 0.0,
+                "width and edge only work together with points or area"
+            );
+            return Ok(vec![]);
+        }
+    };
+    Ok(points.iter().flatten().copied().collect())
 }
 
 fn sizes(inner: f64, outer: f64, inner_name: &str, outer_name: &str) -> Result<()> {
@@ -565,11 +863,46 @@ mod tests {
             json!({"kind": "hill", "at": [99999, 0], "height": 5, "radius": 9}),
             json!({"kind": "paint", "texture": "tileset/a.blp", "width": 5}),
             json!({"kind": "object", "model": "world/../a.exe", "at": [0, 0]}),
+            json!({"kind": "scatter", "models": [], "density": 5}),
+            json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 500}),
+            json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 5,
+                "area": [[0, 0], [9, 9]]}),
+            json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 5,
+                "removed": ["01.2"]}),
         ] {
             let mut s = spec();
             s.add(feature(bad.clone()).unwrap());
             assert!(s.validate().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn one_thing_in_a_scatter_can_change_and_go() {
+        let mut s = spec();
+        let trees = json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 5});
+        let id = s.add(feature(trees).unwrap());
+        let before = s.clone();
+        let set = |v: Value| v.as_object().unwrap().clone();
+        let tree = format!("{id}/8000.9000");
+        s.change(&tree, set(json!({"at": [1, 2], "model": "World\\B.mdx"})))
+            .unwrap();
+        s.change(&tree, set(json!({"scale": 2}))).unwrap();
+        s.validate().unwrap();
+        assert_eq!(s.assets(), ["tileset/a.blp", "world/a.m2", "world/b.m2"]);
+        assert!(s.change(&tree, set(json!({"hieght": 2}))).is_err());
+        s.change(
+            &tree,
+            set(json!({"scale": null, "at": null, "model": null})),
+        )
+        .unwrap();
+        assert_eq!(s, before);
+        s.change(&tree, set(json!({"scale": 2}))).unwrap();
+        s.remove(&tree).unwrap();
+        let Feature::Scatter(left) = &s.features[&id] else {
+            unreachable!()
+        };
+        assert!(left.changes.is_empty() && left.removed == ["8000.9000"]);
+        assert!(s.remove("hill-9/1.1").is_err());
     }
 
     #[test]

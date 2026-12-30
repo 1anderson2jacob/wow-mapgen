@@ -1,9 +1,10 @@
 //! Writes the ADT, the file with one tile's ground, textures and objects.
 
 use crate::{
+    grass::Grass,
     ground::{corner, vertex},
     model::Placed,
-    spec::{CHUNK, MapSpec, TILE, Tile, number},
+    spec::{CHUNK, MapSpec, TILE, Tile},
     terrain::Terrain,
 };
 use anyhow::Result;
@@ -28,9 +29,10 @@ use wow_adt::{
 /// The alpha map uses all 64 rows and columns. Without this flag the client
 /// overwrites the last row and column with copies of the ones before them.
 const FULL_ALPHA_MAP: u32 = 0x8000;
-const NO_GROUND_EFFECT: u32 = u32::MAX;
 /// Texels along one side of a chunk's alpha map.
 const TEXELS: usize = 64;
+/// Cells along one side of a chunk. Each grows the grass of one texture.
+const GRASS_CELLS: usize = 8;
 /// Bytes per layer, at 4 bits per texel.
 const ALPHA_SIZE: usize = TEXELS * TEXELS / 2;
 /// Textures a chunk can hold on top of its base texture.
@@ -49,10 +51,12 @@ pub struct Adt {
 struct Layers<'a> {
     textures: Vec<&'a str>,
     alpha: Vec<u8>,
+    /// The layer that shows most in each grass cell, two bits per cell.
+    grass: [u8; 2 * GRASS_CELLS],
     dropped: Vec<&'a str>,
 }
 
-pub fn build(spec: &MapSpec, objects: &[Placed], tile: Tile) -> Result<Adt> {
+pub fn build(spec: &MapSpec, objects: &[Placed], grass: &Grass, tile: Tile) -> Result<Adt> {
     let whole = Terrain::new(spec);
     let areas: Vec<Terrain> = (0..256)
         .map(|i| {
@@ -111,20 +115,15 @@ pub fn build(spec: &MapSpec, objects: &[Placed], tile: Tile) -> Result<Adt> {
             .filter(|(_, (_, reach))| touches(reach))
             .map(|(n, _)| n)
             .collect();
-        let ids = layers
-            .textures
+        let ids = [spec.base_texture.as_str()]
             .iter()
-            .map(|t| textures.iter().position(|u| u == t).expect("listed above") as u32)
+            .chain(&layers.textures)
+            .map(|t| {
+                let id = textures.iter().position(|u| u == t).expect("listed above");
+                (id as u32, grass.effect(t))
+            })
             .collect();
-        adt = adt.add_mcnk_chunk(chunk(
-            area,
-            tile,
-            i,
-            spec.area_id,
-            ids,
-            layers.alpha.clone(),
-            refs,
-        ));
+        adt = adt.add_mcnk_chunk(chunk(area, tile, i, spec.area_id, ids, layers, refs));
     }
     for (o, _) in &here {
         let middle = 32.0 * TILE;
@@ -133,7 +132,7 @@ pub fn build(spec: &MapSpec, objects: &[Placed], tile: Tile) -> Result<Adt> {
                 .iter()
                 .position(|m| *m == o.path)
                 .expect("listed above") as u32,
-            unique_id: number(o.id),
+            unique_id: o.unique,
             // East, up and south of the world's north-west corner.
             position: [
                 (middle - o.at[1]) as f32,
@@ -170,12 +169,14 @@ fn reach(object: &Placed, tile: Tile) -> [[f64; 2]; 2] {
 /// ones below, so a layer's alpha is its share of what is left at its level.
 fn paint<'a>(area: &Terrain<'a>, [north, west]: [f64; 2]) -> Layers<'a> {
     let mut shares: Vec<(&str, Vec<f64>)> = vec![];
+    let mut here = vec![];
     for i in 0..TEXELS * TEXELS {
         let step = CHUNK / TEXELS as f64;
         let x = north - (i / TEXELS) as f64 * step;
         let y = west - (i % TEXELS) as f64 * step;
         // The base is whatever the others leave uncovered.
-        for (texture, share) in area.textures(x, y).into_iter().skip(1) {
+        area.textures_into(x, y, &mut here);
+        for &(texture, share) in here.iter().skip(1) {
             let at = shares.iter().position(|(t, _)| *t == texture);
             let at = at.unwrap_or_else(|| {
                 shares.push((texture, vec![0.0; TEXELS * TEXELS]));
@@ -196,6 +197,26 @@ fn paint<'a>(area: &Terrain<'a>, [north, west]: [f64; 2]) -> Layers<'a> {
         dropped.push(shares.remove(least).0);
     }
 
+    let mut grass = [0u8; 2 * GRASS_CELLS];
+    for cell in 0..GRASS_CELLS * GRASS_CELLS {
+        let (row, col) = (cell / GRASS_CELLS, cell % GRASS_CELLS);
+        let size = TEXELS / GRASS_CELLS;
+        let texels = (0..size * size)
+            .map(|i| (row * size + i / size) * TEXELS + col * size + i % size)
+            .collect::<Vec<_>>();
+        let cover = |s: &[f64]| texels.iter().map(|t| s[*t]).sum::<f64>();
+        let mut most = (0, texels.len() as f64);
+        for (_, share) in &shares {
+            most.1 -= cover(share);
+        }
+        for (layer, (_, share)) in shares.iter().enumerate() {
+            if cover(share) > most.1 {
+                most = (layer + 1, cover(share));
+            }
+        }
+        grass[row * 2 + col / 4] |= (most.0 as u8) << (2 * (col % 4));
+    }
+
     let mut alpha = vec![0u8; shares.len() * ALPHA_SIZE];
     for i in 0..TEXELS * TEXELS {
         let mut left = 1.0;
@@ -213,17 +234,19 @@ fn paint<'a>(area: &Terrain<'a>, [north, west]: [f64; 2]) -> Layers<'a> {
     Layers {
         textures: shares.into_iter().map(|(t, _)| t).collect(),
         alpha,
+        grass,
         dropped,
     }
 }
 
+/// `textures` are the texture and ground effect of each layer, base first.
 fn chunk(
     area: &Terrain,
     tile: Tile,
     index: usize,
     area_id: u32,
-    textures: Vec<u32>,
-    alpha: Vec<u8>,
+    textures: Vec<(u32, u32)>,
+    painted: &Layers,
     refs: Vec<u32>,
 ) -> McnkChunk {
     let (row, col) = (index / 16, index % 16);
@@ -248,18 +271,19 @@ fn chunk(
         }
     }
 
-    let mut layers = vec![MclyLayer {
-        texture_id: 0,
-        flags: MclyFlags { value: 0 },
-        offset_in_mcal: 0,
-        effect_id: NO_GROUND_EFFECT,
-    }];
-    layers.extend(textures.iter().enumerate().map(|(i, id)| MclyLayer {
-        texture_id: *id,
-        flags: MclyFlags { value: 0x100 }, // has an alpha map
-        offset_in_mcal: (i * ALPHA_SIZE) as u32,
-        effect_id: NO_GROUND_EFFECT,
-    }));
+    let layers: Vec<MclyLayer> = textures
+        .iter()
+        .enumerate()
+        .map(|(i, (texture_id, effect_id))| MclyLayer {
+            texture_id: *texture_id,
+            // Every layer but the base has an alpha map.
+            flags: MclyFlags {
+                value: if i > 0 { 0x100 } else { 0 },
+            },
+            offset_in_mcal: (i.saturating_sub(1) * ALPHA_SIZE) as u32,
+            effect_id: *effect_id,
+        })
+        .collect();
 
     McnkChunk {
         header: McnkHeader {
@@ -281,7 +305,7 @@ fn chunk(
             n_map_obj_refs: 0,
             holes_low_res: 0,
             unknown_but_used: 0,
-            pred_tex: [0; 16],
+            pred_tex: painted.grass,
             no_effect_doodad: [0; 8],
             ofs_snd_emitters: 0,
             n_snd_emitters: 0,
@@ -301,7 +325,7 @@ fn chunk(
         // Blizzard writes MCRF and MCSE in every chunk, even when empty.
         refs: Some(McrfChunk { references: refs }),
         sound_emitters: Some(McseChunk::default()),
-        alpha: Some(McalChunk::new(alpha)),
+        alpha: Some(McalChunk::new(painted.alpha.clone())),
         materials: None,
         doodad_refs: None,
         wmo_refs: None,

@@ -7,10 +7,13 @@ Reads the map's files as raw bytes, so a fault in the writer can't hide itself.
 Also works on files extracted from the client, which shows whether a check is
 right in the first place. Exits with 1 if anything is wrong.
 """
+import contextlib
+import io
 import math
 import os
 import struct
 import sys
+from multiprocessing import Pool
 
 TILE = 533.33333
 CHUNK = TILE / 16
@@ -155,6 +158,7 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
 
     grid = [[None] * 129 for _ in range(129)]
     gap, bad_offsets, bad_normals, listed, layers = 0.0, [], 0, {}, []
+    grass, wrong_grass, clear_cells = 0, 0, 0
     for i in range(256):
         p = unpack("I", d, c["MCIN"][0] + 16 * i)[0]
         if magic(d, p) != "MCNK":
@@ -172,9 +176,10 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         if max(abs(north - want[0]), abs(west - want[1])) > 0.1:
             err(f"{label}: chunk {ix},{iy} is at {north:.1f},{west:.1f}, not "
                 f"{want[0]:.1f},{want[1]:.1f}")
-        used, starts = [], []
+        used, starts, effects = [], [], []
         for k in range(n_layers):
-            tex, fl, ofs, _ = unpack("4I", d, p + ol + 8 + 16 * k)
+            tex, fl, ofs, effect = unpack("4I", d, p + ol + 8 + 16 * k)
+            effects.append(effect)
             if tex >= len(textures):
                 err(f"{label}: chunk {ix},{iy} uses texture {tex} of {len(textures)}")
             used.append(tex)
@@ -185,6 +190,23 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         if len(set(used)) != n_layers or len(set(starts[1:])) != len(starts[1:]):
             err(f"{label}: chunk {ix},{iy} repeats a texture or an alpha map")
         layers.append(n_layers)
+        # Each of 8x8 cells grows the grass of the layer that shows most there.
+        cells = unpack("8H", d, b + 0x40)
+        cells = [cells[j // 8] >> 2 * (j % 8) & 3 for j in range(64)]
+        if max(cells) >= n_layers:
+            err(f"{label}: chunk {ix},{iy} takes grass from a layer it doesn't have")
+        else:
+            grass += sum(effects[v] != 0xFFFFFFFF for v in cells)
+            if not big_alpha:
+                maps = [d[p + oa + 8 + s:p + oa + 8 + s + 2048] for s in starts[1:]]
+                for cell, layer in enumerate(cells):
+                    shares = cell_shares(maps, cell)
+                    others = [v for k, v in enumerate(shares) if k != layer]
+                    # Blizzard's own files only agree where the lead is clear, a
+                    # quarter of the cell.
+                    if others and abs(shares[layer] - max(others)) > 16:
+                        clear_cells += 1
+                        wrong_grass += shares[layer] < max(others)
         for k in range(n_refs):
             ref = unpack("I", d, p + orf + 8 + 4 * k)[0]
             listed.setdefault(ref, []).append((ix, iy))
@@ -213,6 +235,9 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         drop = [grid[r * 8][k * 8] - corners[r * 17 + k] for r in range(17) for k in range(17)]
         if min(drop) < -0.01 or max(drop) > 1.01:
             err(f"{label}: distant terrain is off by {min(drop):.1f}..{max(drop):.1f} yd")
+    if wrong_grass > 0.005 * clear_cells:
+        err(f"{label}: {wrong_grass} of {clear_cells} cells grow the grass of a texture "
+            f"that isn't the main one there")
     share = bad_normals / (256 * 49)
     if share > 0.02:
         err(f"{label}: {share:.1%} of normals disagree with the slope")
@@ -231,6 +256,7 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
     print(f"{label}: {len(d)} bytes, chunks {list(c)}")
     print(f"  textures {len(textures)}, layers per chunk {min(layers)}-{max(layers)}, "
           f"seam gap {gap:.5f} yd, normals off {share:.2%}")
+    print(f"  grass or footstep sound set on {grass / 256 / 64:.0%} of the ground")
     if offsets:
         print(f"  doodads {len(offsets)} on this tile, origin minus ground "
               f"{min(offsets):.1f}..{max(offsets):.1f} yd")
@@ -241,6 +267,26 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
     for n, a, z in regions[:3]:
         print(f"    {n} cells, {a:.0f}-{z:.0f} yd from the north edge")
     return grid, {p[1]: p[2:] for p in doodads}
+
+
+def cell_shares(maps, cell):
+    """How much of each layer shows in one of a chunk's 8x8 cells, in texels.
+
+    `maps` are the 4-bit alpha maps of the layers above the base.
+    """
+    shares = [0.0] * (len(maps) + 1)
+    if not maps:
+        return [64.0]
+    row, col = cell // 8 * 8, cell % 8 * 8
+    for r in range(row, row + 8):
+        for c in range(col, col + 8):
+            left = 1.0
+            for k in range(len(maps), 0, -1):
+                cover = left * (maps[k - 1][(r * 64 + c) // 2] >> 4 * (c % 2) & 15) / 15
+                shares[k] += cover
+                left -= cover
+            shares[0] += left
+    return shares
 
 
 def check_neighbours(tiles):
@@ -295,8 +341,30 @@ def check_map(root, name):
         print(f"{len(tiles) - len(here)} listed tile(s) have no file in this folder")
     if not here:
         err("no tile listed in the WDT has a file here")
-    check_neighbours({(tx, ty): check_adt(root, name, tx, ty, flags & 4, corners.get((tx, ty)))
-                      for tx, ty in here})
+    jobs = [(root, name, tx, ty, flags & 4, corners.get((tx, ty))) for tx, ty in here]
+    with Pool(min(8, len(jobs) or 1)) as pool:
+        results = pool.map(check_tile, jobs, chunksize=1)
+    for text, found, _ in results:
+        print(text, end="")
+        errors.extend(found)
+    check_neighbours({t: r[2] for t, r in zip(here, results) if r[2]})
+
+
+def check_tile(job):
+    """Checks one tile in a process of its own. Returns what it printed, the
+    errors, and what `check_neighbours` needs, or None if the file is damaged."""
+    errors.clear()
+    text, tile = io.StringIO(), None
+    with contextlib.redirect_stdout(text):
+        try:
+            tile = check_adt(*job)
+        except (struct.error, KeyError, IndexError) as e:
+            damaged(e)
+    return text.getvalue(), list(errors), tile
+
+
+def damaged(e):
+    err(f"a file is cut short or badly damaged: {type(e).__name__}: {e}")
 
 
 def main():
@@ -306,7 +374,7 @@ def main():
     try:
         check_map(root, name)
     except (struct.error, KeyError, IndexError) as e:
-        err(f"a file is cut short or badly damaged: {type(e).__name__}: {e}")
+        damaged(e)
     for e in errors[:20]:
         print("ERROR", e)
     print("FAILED" if errors else "OK")

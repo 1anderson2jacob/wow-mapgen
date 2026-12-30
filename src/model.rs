@@ -1,6 +1,7 @@
 //! Reads what the map needs to know about a model: how big it is and which
 //! parts are solid.
 
+use crate::ground::{HEAD, clip};
 use anyhow::{Context, Result, ensure};
 
 type Point = [f64; 3];
@@ -10,6 +11,11 @@ pub struct Model {
     pub bounds: [Point; 2],
     /// Triangles that players collide with. Empty for grass and the like.
     pub solid: Vec<[Point; 3]>,
+    /// Lowest and highest corner, front and left, of the solid parts from the
+    /// ground up to a player's height. None if there are none.
+    foot: Option<[[f64; 2]; 2]>,
+    /// Yards that the solid parts reach below the origin.
+    depth: f64,
 }
 
 // Offsets into the 3.3.5a M2 header.
@@ -18,6 +24,41 @@ const SOLID_INDICES: usize = 0xD8;
 const SOLID_VERTICES: usize = 0xE0;
 
 impl Model {
+    pub fn new(bounds: [Point; 2], solid: Vec<[Point; 3]>) -> Self {
+        let mut foot: Option<[[f64; 2]; 2]> = None;
+        for triangle in &solid {
+            for p in clip(&clip(triangle, 0.0, 1.0), HEAD, -1.0) {
+                let [lo, hi] = foot.get_or_insert([[p[0], p[1]]; 2]);
+                for axis in 0..2 {
+                    lo[axis] = lo[axis].min(p[axis]);
+                    hi[axis] = hi[axis].max(p[axis]);
+                }
+            }
+        }
+        let depth = solid.iter().flatten().fold(0.0, |d: f64, p| d.max(-p[2]));
+        Self {
+            bounds,
+            solid,
+            foot,
+            depth,
+        }
+    }
+
+    /// Yards to lower the model on a slope, so that the side facing downhill
+    /// doesn't float. Many trees need none, because their roots go deep. This
+    /// comes close to how Blizzard places the same models.
+    pub fn sink(&self, slope: f64) -> f64 {
+        let drop = self.radius() * slope.min(60.0).to_radians().tan();
+        (drop - self.depth).max(0.0)
+    }
+
+    /// Yards from the origin that the solid parts reach near the ground, such
+    /// as a tree's trunk. 0 if nothing is solid.
+    pub fn radius(&self) -> f64 {
+        let corners = self.foot.iter().flatten().flatten();
+        corners.fold(0.0, |r, v| r.max(v.abs()))
+    }
+
     pub fn parse(data: &[u8]) -> Result<Self> {
         ensure!(data.starts_with(b"MD20"), "not an M2 model");
         let bytes = |at: usize| -> Result<[u8; 4]> {
@@ -46,18 +87,21 @@ impl Model {
             ensure!(vertex < vertices, "bad collision vertex");
             point(first + 12 * vertex)
         };
-        Ok(Self {
-            bounds: [point(BOUNDS)?, point(BOUNDS + 12)?],
-            solid: (0..count / 3)
+        Ok(Self::new(
+            [point(BOUNDS)?, point(BOUNDS + 12)?],
+            (0..count / 3)
                 .map(|t| Ok([corner(3 * t)?, corner(3 * t + 1)?, corner(3 * t + 2)?]))
                 .collect::<Result<_>>()?,
-        })
+        ))
     }
 }
 
-/// An object from the spec, set down on the ground.
+/// An object or a scattered thing from the spec, set down on the ground.
+#[derive(Clone)]
 pub struct Placed<'a> {
-    pub id: &'a str,
+    pub id: String,
+    /// Its id in the game files.
+    pub unique: u32,
     pub path: &'a str,
     pub model: &'a Model,
     /// World position of the model's origin.
@@ -68,6 +112,17 @@ pub struct Placed<'a> {
 }
 
 impl Placed<'_> {
+    /// Yards from a point to the solid parts near the ground, seen from above
+    /// and taken as a box. None if nothing is solid.
+    pub fn distance(&self, x: f64, y: f64) -> Option<f64> {
+        let [lo, hi] = self.model.foot?;
+        let (sin, cos) = self.facing.to_radians().sin_cos();
+        let (dx, dy) = ((x - self.at[0]) / self.scale, (y - self.at[1]) / self.scale);
+        let (front, left) = (cos * dx + sin * dy, cos * dy - sin * dx);
+        let beyond = |v: f64, axis: usize| (lo[axis] - v).max(v - hi[axis]).max(0.0);
+        Some(beyond(front, 0).hypot(beyond(left, 1)) * self.scale)
+    }
+
     /// From the model's own axes to world coordinates.
     pub fn to_world(&self, p: Point) -> Point {
         let (sin, cos) = self.facing.to_radians().sin_cos();
@@ -108,12 +163,10 @@ mod tests {
 
     #[test]
     fn facing_turns_the_front_counterclockwise_from_north() {
-        let model = Model {
-            bounds: [[0.0, -1.0, 0.0], [10.0, 1.0, 5.0]],
-            solid: vec![],
-        };
+        let model = Model::new([[0.0, -1.0, 0.0], [10.0, 1.0, 5.0]], vec![]);
         let mut placed = Placed {
-            id: "object-1",
+            id: "object-1".into(),
+            unique: 1,
             path: "",
             model: &model,
             at: [100.0, 200.0, 0.0],
@@ -124,5 +177,27 @@ mod tests {
         placed.facing = 90.0; // west, so y grows
         let [lo, hi] = placed.footprint();
         assert!((hi[1] - 220.0).abs() < 1e-9 && (lo[1] - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn distance_is_to_the_solid_part_near_the_ground() {
+        // A fence 10 yards long to the front, under a beam that is out of reach.
+        let fence = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 2.0]];
+        let beam = [[0.0, 50.0, 9.0], [0.0, -50.0, 9.0], [0.0, 50.0, 10.0]];
+        let model = Model::new([[0.0; 3]; 2], vec![fence, beam]);
+        let placed = Placed {
+            id: "object-1".into(),
+            unique: 1,
+            path: "",
+            model: &model,
+            at: [100.0, 200.0, 0.0],
+            facing: 90.0,
+            scale: 2.0,
+        };
+        assert_eq!(model.radius(), 10.0);
+        let distance = |x, y| placed.distance(x, y).unwrap();
+        assert!(distance(100.0, 215.0) < 1e-9);
+        assert!((distance(103.0, 224.0) - 5.0).abs() < 1e-9);
+        assert!((distance(100.0, 190.0) - 10.0).abs() < 1e-9);
     }
 }
