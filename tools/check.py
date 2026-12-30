@@ -172,13 +172,18 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
         if max(abs(north - want[0]), abs(west - want[1])) > 0.1:
             err(f"{label}: chunk {ix},{iy} is at {north:.1f},{west:.1f}, not "
                 f"{want[0]:.1f},{want[1]:.1f}")
+        used, starts = [], []
         for k in range(n_layers):
             tex, fl, ofs, _ = unpack("4I", d, p + ol + 8 + 16 * k)
             if tex >= len(textures):
                 err(f"{label}: chunk {ix},{iy} uses texture {tex} of {len(textures)}")
+            used.append(tex)
+            starts.append(ofs)
             if k and not fl & 0x200:  # uncompressed alpha
                 if ofs + (4096 if big_alpha else 2048) > sa - 8:
                     err(f"{label}: chunk {ix},{iy} layer {k} alpha runs out of data")
+        if len(set(used)) != n_layers or len(set(starts[1:])) != len(starts[1:]):
+            err(f"{label}: chunk {ix},{iy} repeats a texture or an alpha map")
         layers.append(n_layers)
         for k in range(n_refs):
             ref = unpack("I", d, p + orf + 8 + 4 * k)[0]
@@ -235,6 +240,28 @@ def check_adt(root, name, tx, ty, big_alpha, corners):
           f"{sum(r[0] for r in regions) / 128 ** 2:.1%}, {len(regions)} separate region(s)")
     for n, a, z in regions[:3]:
         print(f"    {n} cells, {a:.0f}-{z:.0f} yd from the north edge")
+    return grid, {p[1]: p[2:] for p in doodads}
+
+
+def check_neighbours(tiles):
+    """Tiles that touch must meet at the same height and agree on shared objects."""
+    pairs = 0
+    for (x, y), (grid, doodads) in tiles.items():
+        for other, mine, theirs in (
+                ((x + 1, y), [row[128] for row in grid], lambda g: [row[0] for row in g]),
+                ((x, y + 1), grid[128], lambda g: g[0])):
+            if other not in tiles:
+                continue
+            pairs += 1
+            other_grid, other_doodads = tiles[other]
+            gap = max(abs(a - b) for a, b in zip(mine, theirs(other_grid)))
+            if gap > 0.01:
+                err(f"tiles {x},{y} and {other[0]},{other[1]} differ by {gap:.3f} yd at their edge")
+            for uid in doodads.keys() & other_doodads.keys():
+                if doodads[uid] != other_doodads[uid]:
+                    err(f"doodad {uid} differs between tiles {x},{y} and {other[0]},{other[1]}")
+    if pairs:
+        print(f"Neighbouring tiles: {pairs} pair(s) compared")
 
 
 def walkable_regions(g):
@@ -258,10 +285,7 @@ def walkable_regions(g):
     return sorted(regions, reverse=True)
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    root, name = sys.argv[1:]
+def check_map(root, name):
     check_dbc(root, name)
     flags, tiles = check_wdt(root, name)
     corners = check_wdl(root, name, tiles)
@@ -271,8 +295,18 @@ def main():
         print(f"{len(tiles) - len(here)} listed tile(s) have no file in this folder")
     if not here:
         err("no tile listed in the WDT has a file here")
-    for tx, ty in here:
-        check_adt(root, name, tx, ty, flags & 4, corners.get((tx, ty)))
+    check_neighbours({(tx, ty): check_adt(root, name, tx, ty, flags & 4, corners.get((tx, ty)))
+                      for tx, ty in here})
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    root, name = sys.argv[1:]
+    try:
+        check_map(root, name)
+    except (struct.error, KeyError, IndexError) as e:
+        err(f"a file is cut short or badly damaged: {type(e).__name__}: {e}")
     for e in errors[:20]:
         print("ERROR", e)
     print("FAILED" if errors else "OK")

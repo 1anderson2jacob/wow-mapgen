@@ -1,0 +1,685 @@
+//! The MCP server: lets an agent create, change, inspect and build maps.
+//!
+//! Everything goes over stdout, so nothing here may print.
+
+use crate::{
+    ground::{Barrier, WALKABLE, flat_distance, tile_at},
+    project::{Project, World},
+    spec::{CHUNK, Feature, MapSpec, Tile, asset_path, elwynn_forest},
+};
+use anyhow::{Context, Result, ensure};
+use indexmap::IndexMap;
+use rmcp::{
+    ServerHandler, ServiceExt,
+    handler::server::wrapper::Parameters,
+    model::{Implementation, ServerCapabilities, ServerConfig},
+    tool, tool_handler, tool_router,
+    transport::stdio,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::{fmt::Write, path::Path, sync::Mutex};
+
+const INSTRUCTIONS: &str = "\
+Builds World of Warcraft 3.3.5a maps. A map is a spec: a list of features (hill, ridge, noise, \
+level, paint, object) on one or more tiles. Change the spec with these tools, check the result \
+with inspect, find_route and view_map, then turn it into game files with build_map. No \
+screenshots are needed: the answers are computed from the same ground the files get.
+
+Positions are world coordinates in yards, as .gps shows them in game. x grows NORTH, y grows \
+WEST, z is up. So east is smaller y, and south is smaller x.
+
+A tile is 533.33 yards square. Tile [a, b] is file Map_a_b.adt: a counts east, b counts south. It \
+covers x from (31-b)*533.33 to (32-b)*533.33 and y from (31-a)*533.33 to (32-a)*533.33. Tiles \
+around [32, 32] are at the middle of the world.
+
+Features apply in the order they were added: a level flattens the hills before it, but a hill \
+added later sits on top of it. Every feature has a permanent id such as hill-3, which is never \
+reused. Ground nothing touches is flat at base_height and shows base_texture. Players can walk up \
+slopes of up to 50 degrees.";
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MapName {
+    /// The map's folder name.
+    map: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateMap {
+    /// Folder name inside the client: letters and digits only. Can't change later.
+    map: String,
+    /// Map id. Must not be used by the client; 900 and up are free.
+    id: u32,
+    /// Name shown in game.
+    name: String,
+    /// Tiles as [east, south], each 0-63.
+    tiles: Vec<Tile>,
+    /// Ground texture where nothing else is painted. find_assets lists them.
+    base_texture: String,
+    /// Height of untouched ground, in yards. Default 0.
+    #[serde(default)]
+    base_height: f64,
+    /// Id of a stock map whose sky, fog and light colours to copy. Default 0,
+    /// Eastern Kingdoms. find_assets with kind light lists them.
+    #[serde(default)]
+    light_from_map: u32,
+    /// Stock zone that sets the zone name and music. Default 12, Elwynn Forest.
+    #[serde(default = "elwynn_forest")]
+    area_id: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeMap {
+    map: String,
+    id: Option<u32>,
+    name: Option<String>,
+    /// Replaces the whole list.
+    tiles: Option<Vec<Tile>>,
+    base_texture: Option<String>,
+    base_height: Option<f64>,
+    light_from_map: Option<u32>,
+    area_id: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AddFeatures {
+    map: String,
+    /// Added in this order, after what is already there.
+    features: Vec<Feature>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeFeature {
+    map: String,
+    /// The feature's id, such as hill-3.
+    id: String,
+    /// The fields to replace, with the same names as in add_features. Lists are
+    /// replaced whole. null puts a field back to its default.
+    set: Map<String, Value>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RemoveFeatures {
+    map: String,
+    ids: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Inspect {
+    map: String,
+    /// Up to 50 [x, y] points.
+    points: Vec<[f64; 2]>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FindRoute {
+    map: String,
+    /// [x, y] to start from.
+    from: [f64; 2],
+    /// [x, y] to reach.
+    to: [f64; 2],
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Show {
+    /// 0 to 9, from the lowest to the highest ground in view.
+    Height,
+    /// Which separate region each spot belongs to, and what blocks it.
+    Walk,
+    /// The texture that shows most at each spot.
+    Texture,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ViewMap {
+    map: String,
+    show: Show,
+    /// Middle of the view, [x, y]. The whole map if left out.
+    center: Option<[f64; 2]>,
+    /// Yards across the view. Default 200, or everything without a center.
+    size: Option<f64>,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum AssetKind {
+    /// Ground textures, for base_texture and paint.
+    Texture,
+    /// Models, for objects.
+    Model,
+    /// Stock maps whose light can be copied, for light_from_map.
+    Light,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FindAssets {
+    kind: AssetKind,
+    /// Words that must all appear in the path or name, such as "elwynn tree".
+    /// Everything if left out.
+    #[serde(default)]
+    words: String,
+    /// Most results to list. Default 40, at most 200.
+    limit: Option<usize>,
+}
+
+pub struct Server {
+    project: Mutex<Project>,
+}
+
+/// Errors go to the agent as text, with every cause.
+type Reply = Result<String, String>;
+
+impl Server {
+    fn run(&self, work: impl FnOnce(&mut Project) -> Result<String>) -> Reply {
+        // A panic elsewhere can't leave the project half changed: specs are
+        // saved whole, and the rest is only a cache.
+        let mut project = self.project.lock().unwrap_or_else(|e| e.into_inner());
+        work(&mut project).map_err(|e| format!("{e:#}"))
+    }
+
+    /// Loads a spec, changes it and saves it, all or nothing. The reply is
+    /// what `change` returns plus a summary of the new map.
+    fn edit(&self, map: &str, change: impl FnOnce(&mut MapSpec) -> Result<String>) -> Reply {
+        self.run(|project| {
+            let mut spec = project.load(map)?;
+            let done = change(&mut spec)?;
+            project.save(map, &spec)?;
+            Ok(format!("{done}\n\n{}", project.world(&spec)?.summary()))
+        })
+    }
+}
+
+#[tool_router]
+impl Server {
+    #[tool(
+        description = "List the maps in this project.",
+        annotations(read_only_hint = true)
+    )]
+    fn list_maps(&self) -> Reply {
+        self.run(|project| {
+            let mut out = String::new();
+            for map in project.maps()? {
+                match project.load(&map) {
+                    Ok(s) => writeln!(
+                        out,
+                        "{map}: {:?}, id {}, {} tile(s), {} feature(s)",
+                        s.name,
+                        s.id,
+                        s.tiles.len(),
+                        s.features.len()
+                    )?,
+                    Err(e) => writeln!(out, "{map}: can't be read: {e:#}")?,
+                }
+            }
+            Ok(if out.is_empty() {
+                "No maps yet.".into()
+            } else {
+                out
+            })
+        })
+    }
+
+    #[tool(description = "Create a new, flat map. Add features to give it shape.")]
+    fn create_map(&self, Parameters(p): Parameters<CreateMap>) -> Reply {
+        self.run(|project| {
+            let spec = MapSpec {
+                id: p.id,
+                name: p.name,
+                tiles: p.tiles,
+                base_height: p.base_height,
+                base_texture: asset_path(&p.base_texture),
+                light_from_map: p.light_from_map,
+                area_id: p.area_id,
+                last_feature: 0,
+                features: IndexMap::new(),
+            };
+            project.create(&p.map, &spec)?;
+            let summary = project.world(&spec)?.summary();
+            Ok(format!("Created {}.\n\n{summary}", p.map))
+        })
+    }
+
+    #[tool(
+        description = "Show a map's whole spec, with every feature and its id, and a summary of \
+                       the ground it makes: heights, walkable regions and warnings.",
+        annotations(read_only_hint = true)
+    )]
+    fn get_map(&self, Parameters(p): Parameters<MapName>) -> Reply {
+        self.run(|project| {
+            let spec = project.load(&p.map)?;
+            let text = spec.to_json()?;
+            Ok(format!("{text}\n\n{}", project.world(&spec)?.summary()))
+        })
+    }
+
+    #[tool(description = "Change a map's settings. Fields left out stay as they are.")]
+    fn change_map(&self, Parameters(p): Parameters<ChangeMap>) -> Reply {
+        self.edit(&p.map, |spec| {
+            let before = spec.clone();
+            fn set<T>(field: &mut T, value: Option<T>) {
+                if let Some(value) = value {
+                    *field = value;
+                }
+            }
+            set(&mut spec.id, p.id);
+            set(&mut spec.name, p.name);
+            set(&mut spec.tiles, p.tiles);
+            set(
+                &mut spec.base_texture,
+                p.base_texture.map(|t| asset_path(&t)),
+            );
+            set(&mut spec.base_height, p.base_height);
+            set(&mut spec.light_from_map, p.light_from_map);
+            set(&mut spec.area_id, p.area_id);
+            ensure!(*spec != before, "that changes nothing");
+            Ok("Changed the map's settings.".into())
+        })
+    }
+
+    #[tool(
+        description = "Add features to a map. Either all are added or none. Returns their permanent \
+                       ids and a summary of the new ground."
+    )]
+    fn add_features(&self, Parameters(p): Parameters<AddFeatures>) -> Reply {
+        self.edit(&p.map, |spec| {
+            ensure!(!p.features.is_empty(), "no features given");
+            let ids: Vec<String> = p.features.into_iter().map(|f| spec.add(f)).collect();
+            Ok(format!("Added {}.", ids.join(", ")))
+        })
+    }
+
+    #[tool(
+        description = "Change some fields of one feature. It keeps its id and its place in the \
+                       order. Shows the feature before and after."
+    )]
+    fn change_feature(&self, Parameters(p): Parameters<ChangeFeature>) -> Reply {
+        self.edit(&p.map, |spec| {
+            let before = spec.features.get(&p.id).cloned();
+            spec.change(&p.id, p.set)?;
+            let before = serde_json::to_string(&before)?;
+            let after = serde_json::to_string(&spec.features[&p.id])?;
+            Ok(format!(
+                "Changed {}.\nbefore: {before}\nafter: {after}",
+                p.id
+            ))
+        })
+    }
+
+    #[tool(description = "Remove features. Either all are removed or none.")]
+    fn remove_features(&self, Parameters(p): Parameters<RemoveFeatures>) -> Reply {
+        self.edit(&p.map, |spec| {
+            ensure!(!p.ids.is_empty(), "no ids given");
+            let mut out = String::from("Removed:");
+            for id in &p.ids {
+                let gone = spec
+                    .features
+                    .shift_remove(id)
+                    .with_context(|| format!("there is no feature {id}"))?;
+                write!(out, "\n{id}: {}", serde_json::to_string(&gone)?)?;
+            }
+            Ok(out)
+        })
+    }
+
+    #[tool(
+        description = "Report what is at given points: height, slope, whether players can walk \
+                       there, textures, which features shaped the ground, and objects nearby.",
+        annotations(read_only_hint = true)
+    )]
+    fn inspect(&self, Parameters(p): Parameters<Inspect>) -> Reply {
+        self.run(|project| {
+            ensure!((1..=50).contains(&p.points.len()), "give 1 to 50 points");
+            let spec = project.load(&p.map)?;
+            let world = project.world(&spec)?;
+            Ok(p.points
+                .iter()
+                .map(|q| point_report(&world, *q))
+                .collect::<Vec<_>>()
+                .join("\n"))
+        })
+    }
+
+    #[tool(
+        description = "Find the shortest way on foot between two points. If there is none, says \
+                       where the best way through is blocked and by which features. Doesn't count \
+                       on jumping or dropping down.",
+        annotations(read_only_hint = true)
+    )]
+    fn find_route(&self, Parameters(p): Parameters<FindRoute>) -> Reply {
+        self.run(|project| {
+            let spec = project.load(&p.map)?;
+            let world = project.world(&spec)?;
+            route_report(&world, p.from, p.to)
+        })
+    }
+
+    #[tool(
+        description = "Draw the map, or part of it, as text, with north at the top. For seeing the \
+                       overall layout; use inspect for exact values.",
+        annotations(read_only_hint = true)
+    )]
+    fn view_map(&self, Parameters(p): Parameters<ViewMap>) -> Reply {
+        self.run(|project| {
+            let spec = project.load(&p.map)?;
+            let world = project.world(&spec)?;
+            view(&world, p.show, p.center, p.size)
+        })
+    }
+
+    #[tool(
+        description = "Search the game client for ground textures, models (with size and whether \
+                       they are solid) or maps to copy light from.",
+        annotations(read_only_hint = true)
+    )]
+    fn find_assets(&self, Parameters(p): Parameters<FindAssets>) -> Reply {
+        self.run(|project| {
+            let kind = match p.kind {
+                AssetKind::Texture => "texture",
+                AssetKind::Model => "model",
+                AssetKind::Light => "light",
+            };
+            let limit = p.limit.unwrap_or(40).clamp(1, 200);
+            let (lines, total) = project.find(kind, &p.words, limit)?;
+            Ok(format!(
+                "{} of {total} found\n{}",
+                lines.len(),
+                lines.join("\n")
+            ))
+        })
+    }
+
+    #[tool(
+        description = "Generate the game files from the spec, replacing the previous build, and \
+                       run the independent checkers on them. Fails if a check does."
+    )]
+    fn build_map(&self, Parameters(p): Parameters<MapName>) -> Reply {
+        let mut passed = false;
+        let report = self.run(|project| {
+            let (report, ok) = project.build(&p.map)?;
+            passed = ok;
+            Ok(report)
+        })?;
+        if passed { Ok(report) } else { Err(report) }
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("wow-mapgen", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+fn point_report(world: &World, [x, y]: [f64; 2]) -> String {
+    let (Some(z), Some((slope, down))) = (world.ground.height(x, y), world.ground.slope(x, y))
+    else {
+        return format!("{x}, {y}: not on the map\n");
+    };
+    let [a, b] = tile_at(x, y).unwrap_or_default();
+    let mut out = format!("{x}, {y} (tile {a},{b}): ground at {z:.2} yd, ");
+    out += &if slope < 0.5 {
+        "level".to_string()
+    } else {
+        format!("slope {slope:.1} degrees down to the {down}")
+    };
+    out += &match world.ground.blocker(x, y) {
+        Some(i) => format!("\n  not walkable: {} is in the way", world.objects[i].id),
+        None => match world.ground.region(x, y) {
+            Some(r) if r > 0 => format!("\n  walkable, region {r}"),
+            _ if slope >= WALKABLE => {
+                format!("\n  not walkable: steeper than {WALKABLE:.0} degrees")
+            }
+            _ => format!(
+                "\n  not walkable: within a yard of ground steeper than {WALKABLE:.0} degrees"
+            ),
+        },
+    };
+    let textures: Vec<String> = world
+        .terrain
+        .textures(x, y)
+        .iter()
+        .filter(|(_, share)| *share >= 0.005)
+        .map(|(t, share)| format!("{t} {:.0}%", share * 100.0))
+        .collect();
+    out += &format!("\n  textures: {}", textures.join(", "));
+    let effects: Vec<String> = world
+        .terrain
+        .effects(x, y)
+        .iter()
+        .filter(|(_, change)| change.abs() >= 0.005)
+        .map(|(id, change)| format!("{id} {change:+.2}"))
+        .collect();
+    if !effects.is_empty() {
+        out += &format!(
+            "\n  height: base {:+.2}, then {}",
+            world.spec.base_height,
+            effects.join(", ")
+        );
+    }
+    for (o, d) in world.objects_near(x, y, 20.0).into_iter().take(5) {
+        out += &format!("\n  {:.1} yd from {} ({})", d, o.id, o.path);
+    }
+    out + "\n"
+}
+
+fn route_report(world: &World, from: [f64; 2], to: [f64; 2]) -> Result<String> {
+    for [x, y] in [from, to] {
+        ensure!(
+            world.ground.region(x, y) != Some(0),
+            "{x}, {y} is not walkable ground, so start or end somewhere else:\n{}",
+            point_report(world, [x, y])
+        );
+    }
+    let route = world.ground.route(from, to).map_err(anyhow::Error::msg)?;
+    let straight = flat_distance(from, to);
+    if route.blocked.is_empty() {
+        let points: Vec<String> = route
+            .points
+            .iter()
+            .map(|[x, y]| {
+                let z = world.ground.height(*x, *y).unwrap_or_default();
+                format!("  {x:.1}, {y:.1}, {z:.1}")
+            })
+            .collect();
+        // 7 yards per second is the normal running speed.
+        return Ok(format!(
+            "Yes: {:.0} yd on foot, about {:.0} s of running ({straight:.0} yd in a straight line).\n{}",
+            route.yards,
+            route.yards / 7.0,
+            points.join("\n")
+        ));
+    }
+    let mut out = format!(
+        "No: players can't walk there. The way with the least blocked ground is blocked in {} place(s):\n",
+        route.blocked.len()
+    );
+    for b in &route.blocked {
+        out += &barrier_report(world, b);
+    }
+    Ok(out)
+}
+
+fn barrier_report(world: &World, b: &Barrier) -> String {
+    let [fx, fy] = b.from;
+    let [tx, ty] = b.to;
+    let mut out = format!(
+        "  from {fx:.1}, {fy:.1} to {tx:.1}, {ty:.1}: {:.0} yd",
+        flat_distance(b.from, b.to) + crate::ground::CELL
+    );
+    if b.steepest >= WALKABLE {
+        out += &format!(", up to {:.0} degrees steep", b.steepest);
+        let ids: Vec<&str> = world
+            .terrain
+            .effects((fx + tx) / 2.0, (fy + ty) / 2.0)
+            .iter()
+            .filter(|(_, change)| change.abs() >= 0.5)
+            .map(|(id, _)| *id)
+            .collect();
+        out += &format!(", shaped by {}", ids.join(", "));
+    }
+    let objects: Vec<&str> = b.objects.iter().map(|i| world.objects[*i].id).collect();
+    if !objects.is_empty() {
+        out += &format!(", blocked by {}", objects.join(", "));
+    }
+    out + "\n"
+}
+
+/// Characters across a view. For a single tile, four of them make a chunk.
+const COLUMNS: usize = 64;
+
+fn view(world: &World, show: Show, center: Option<[f64; 2]>, size: Option<f64>) -> Result<String> {
+    // The box around all tiles: lowest and highest x and y.
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for tile in &world.spec.tiles {
+        let top = crate::ground::corner(*tile);
+        for axis in 0..2 {
+            lo[axis] = lo[axis].min(top[axis] - crate::spec::TILE);
+            hi[axis] = hi[axis].max(top[axis]);
+        }
+    }
+    let middle = center.unwrap_or([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
+    let size = size.unwrap_or(match center {
+        Some(_) => 200.0,
+        None => (hi[0] - lo[0]).max(hi[1] - lo[1]),
+    });
+    ensure!(
+        (CHUNK / 4.0..=64.0 * crate::spec::TILE).contains(&size),
+        "size must be at least 9 yards"
+    );
+    let step = size / COLUMNS as f64;
+    let spot = |row: usize, col: usize| {
+        [
+            middle[0] + size / 2.0 - (row as f64 + 0.5) * step,
+            middle[1] + size / 2.0 - (col as f64 + 0.5) * step,
+        ]
+    };
+    let ground = &world.ground;
+    let seen: Vec<f64> = (0..COLUMNS * COLUMNS)
+        .filter_map(|i| {
+            let [x, y] = spot(i / COLUMNS, i % COLUMNS);
+            ground.height(x, y)
+        })
+        .collect();
+    ensure!(!seen.is_empty(), "that view is outside the map");
+    let low = seen.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = seen.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+
+    let mut textures: Vec<&str> = vec![];
+    let mut grid = vec![vec![' '; COLUMNS]; COLUMNS];
+    for (row, line) in grid.iter_mut().enumerate() {
+        for (col, mark) in line.iter_mut().enumerate() {
+            let [x, y] = spot(row, col);
+            let Some(h) = ground.height(x, y) else {
+                continue;
+            };
+            *mark = match show {
+                Show::Height => {
+                    let share = (h - low) / (high - low).max(0.01);
+                    char::from(b'0' + (share * 10.0).min(9.0) as u8)
+                }
+                Show::Walk => match (ground.region(x, y), ground.blocker(x, y)) {
+                    (_, Some(_)) => 'o',
+                    (Some(r @ 1..=9), _) => char::from(b'0' + r as u8),
+                    (Some(0), _) => '#',
+                    _ => '+',
+                },
+                Show::Texture => {
+                    let shares = world.terrain.textures(x, y);
+                    let (top, _) = shares
+                        .iter()
+                        .copied()
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                        .expect("there is always the base texture");
+                    let at = textures.iter().position(|t| *t == top).unwrap_or_else(|| {
+                        textures.push(top);
+                        textures.len() - 1
+                    });
+                    char::from(b'a' + (at % 26) as u8)
+                }
+            };
+        }
+    }
+    // Objects are smaller than a character, so they get a mark of their own.
+    let mut marked = vec![];
+    for o in &world.objects {
+        let row = (middle[0] + size / 2.0 - o.at[0]) / step;
+        let col = (middle[1] + size / 2.0 - o.at[1]) / step;
+        let inside = 0.0..COLUMNS as f64;
+        if inside.contains(&row) && inside.contains(&col) {
+            grid[row as usize][col as usize] = '*';
+            marked.push(o.id);
+        }
+    }
+
+    let mut out = format!(
+        "North is up, west is left. Each character is {step:.1} yd.\n\
+         Top left corner: {:.1}, {:.1}. The number after each line is its x.\n",
+        middle[0] + size / 2.0,
+        middle[1] + size / 2.0
+    );
+    match show {
+        Show::Height => writeln!(
+            out,
+            "0 is {low:.1} yd, 9 is {high:.1} yd, {:.1} yd per step",
+            (high - low) / 10.0
+        )?,
+        Show::Walk => writeln!(
+            out,
+            "1-9 walkable region, + smaller region, # too steep, o blocked by an object"
+        )?,
+        Show::Texture => {
+            for (i, t) in textures.iter().enumerate() {
+                writeln!(out, "{} {t}", char::from(b'a' + (i % 26) as u8))?;
+            }
+        }
+    }
+    if !marked.is_empty() {
+        let more = marked.len().saturating_sub(20);
+        marked.truncate(20);
+        write!(out, "* object: {}", marked.join(", "))?;
+        writeln!(
+            out,
+            "{}",
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        )?;
+    }
+    for (row, line) in grid.iter().enumerate() {
+        // Rows without any map say nothing.
+        if line.iter().any(|c| *c != ' ') {
+            let text: String = line.iter().collect();
+            writeln!(out, "{text} {:.0}", spot(row, 0)[0])?;
+        }
+    }
+    Ok(out)
+}
+
+pub fn serve(client: &Path, root: &Path) -> Result<()> {
+    let server = Server {
+        project: Mutex::new(Project::open(client, root)?),
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            server.serve(stdio()).await?.waiting().await?;
+            Ok(())
+        })
+}

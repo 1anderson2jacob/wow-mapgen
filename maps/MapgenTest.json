@@ -1,0 +1,51 @@
+{
+  "id": 900,
+  "name": "Mapgen Test",
+  "tiles": [[31, 33]],
+  "base_height": 0.0,
+  "base_texture": "tileset/elwynn/elwynngrassbase.blp",
+  "light_from_map": 0,
+  "area_id": 12,
+  "last_feature": 6,
+  "features": {
+    "noise-1": {
+      "kind": "noise",
+      "note": "Keeps the grass from looking flat",
+      "height": 3.0,
+      "scale": 60.0,
+      "seed": 1
+    },
+    "hill-2": {
+      "kind": "hill",
+      "note": "Gentle enough to walk over",
+      "at": [-693.0, 353.0],
+      "height": 60.0,
+      "radius": 160.0
+    },
+    "ridge-3": {
+      "kind": "ridge",
+      "note": "Cuts the tile in two, too steep to climb; level-6 is the pass through it",
+      "points": [[-933.0, 570.0], [-933.0, -40.0]],
+      "height": 90.0,
+      "width": 50.0
+    },
+    "paint-4": {
+      "kind": "paint",
+      "note": "Rock on steep ground",
+      "texture": "tileset/elwynn/elwynnrockbase.blp",
+      "slope": [20.0, 50.0]
+    },
+    "object-5": {
+      "kind": "object",
+      "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy01.m2",
+      "at": [-783.0, 283.0]
+    },
+    "level-6": {
+      "kind": "level",
+      "note": "Pass through ridge-3, the only way between the two halves",
+      "points": [[-896.0, 265.0, -0.2], [-928.0, 265.0, 12.0], [-938.0, 265.0, 12.0], [-968.0, 265.0, 1.2]],
+      "width": 16.0,
+      "edge": 40.0
+    }
+  }
+}

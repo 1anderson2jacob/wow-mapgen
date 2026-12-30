@@ -3,13 +3,15 @@
 //! Layout and rounding follow Blizzard's 3.3.5a files: corner heights are the
 //! terrain height rounded down, and each inner height averages its chunk.
 
-const GRID: usize = 64;
-const TILE: f32 = crate::test_tile::TILE;
-const CHUNK: f32 = TILE / 16.0;
+use crate::{ground::vertex, spec::Tile, terrain::Terrain};
 
-/// `height(x, y, s, e)` is the terrain height in tile `x, y`, at `s` yards
-/// south and `e` yards east of its north-west corner.
-pub fn build(tiles: &[(usize, usize)], height: impl Fn(usize, usize, f32, f32) -> f32) -> Vec<u8> {
+const GRID: usize = 64;
+
+pub fn build(tiles: &[Tile], terrain: &Terrain) -> Vec<u8> {
+    let height = |tile, row, col| {
+        let [x, y] = vertex(tile, row, col);
+        terrain.height(x, y)
+    };
     let mut out = Vec::new();
     chunk(&mut out, b"MVER", &18u32.to_le_bytes());
     for name in [b"MWMO", b"MWID", b"MODF"] {
@@ -18,24 +20,23 @@ pub fn build(tiles: &[(usize, usize)], height: impl Fn(usize, usize, f32, f32) -
     let offsets_at = out.len() + 8;
     chunk(&mut out, b"MAOF", &[0; GRID * GRID * 4]);
 
-    for &(x, y) in tiles {
-        let entry = offsets_at + 4 * (y * GRID + x);
+    for &tile in tiles {
+        let entry = offsets_at + 4 * (tile[1] * GRID + tile[0]);
         let here = out.len() as u32;
         out[entry..entry + 4].copy_from_slice(&here.to_le_bytes());
 
         let mut heights = Vec::with_capacity(17 * 17 + 16 * 16);
         for row in 0..17 {
             for col in 0..17 {
-                heights.push(height(x, y, row as f32 * CHUNK, col as f32 * CHUNK));
+                heights.push(height(tile, 16 * row, 16 * col));
             }
         }
         for row in 0..16 {
             for col in 0..16 {
                 let mut sum = 0.0;
                 for i in 0..64 {
-                    let s = (row as f32 + ((i / 8) as f32 + 0.5) / 8.0) * CHUNK;
-                    let e = (col as f32 + ((i % 8) as f32 + 0.5) / 8.0) * CHUNK;
-                    sum += height(x, y, s, e);
+                    let (r, c) = (2 * (i / 8) + 1, 2 * (i % 8) + 1);
+                    sum += height(tile, 16 * row + r, 16 * col + c);
                 }
                 heights.push(sum / 64.0);
             }

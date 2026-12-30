@@ -46,6 +46,12 @@ impl Dbc {
         })
     }
 
+    fn string(&self, at: u32) -> String {
+        let rest = self.strings.get(at as usize..).unwrap_or_default();
+        let end = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
+        String::from_utf8_lossy(&rest[..end]).into_owned()
+    }
+
     fn add_string(&mut self, s: &str) -> u32 {
         let offset = self.strings.len() as u32;
         self.strings.extend_from_slice(s.as_bytes());
@@ -93,18 +99,44 @@ pub fn add_map(map_dbc: &[u8], id: u32, directory: &str, name: &str) -> Result<V
     Ok(dbc.to_bytes())
 }
 
-/// Gives a map the sky, fog and sunlight colours of Eastern Kingdoms by adding
-/// a map-wide row to `Light.dbc`. Blizzard's zone maps all have one.
-pub fn add_light(light_dbc: &[u8], map: u32) -> Result<Vec<u8>> {
+/// Id and English name of every map.
+pub fn maps(map_dbc: &[u8]) -> Result<Vec<(u32, String)>> {
+    let dbc = Dbc::parse(map_dbc, 66).context("Map.dbc")?;
+    Ok(dbc.rows.iter().map(|r| (r[0], dbc.string(r[5]))).collect())
+}
+
+/// Whether a `Light.dbc` row covers a whole map: its position is 0, 0, 0.
+/// Columns are id, map, then the position.
+fn is_map_wide(row: &[u32]) -> bool {
+    row[2..5] == [0; 3]
+}
+
+/// Ids of the maps with a map-wide light, which are the ones `add_light` can copy.
+pub fn lit_maps(light_dbc: &[u8]) -> Result<Vec<u32>> {
+    let dbc = Dbc::parse(light_dbc, 15).context("Light.dbc")?;
+    let mut maps: Vec<u32> = dbc
+        .rows
+        .iter()
+        .filter(|r| is_map_wide(r))
+        .map(|r| r[1])
+        .collect();
+    maps.sort_unstable();
+    maps.dedup();
+    Ok(maps)
+}
+
+/// Gives a map the sky, fog and sunlight colours of another one, by copying
+/// that one's map-wide row in `Light.dbc`. Without a row the client shows a
+/// bright green haze.
+pub fn add_light(light_dbc: &[u8], map: u32, like: u32) -> Result<Vec<u8>> {
     let mut dbc = Dbc::parse(light_dbc, 15).context("Light.dbc")?;
     ensure!(
         dbc.rows.iter().all(|r| r[1] != map),
         "map {map} already has lights"
     );
-    // Columns are id, map, then a position. Position 0,0,0 covers the whole map.
-    let template = dbc.rows.iter().find(|r| r[1..5] == [0; 4]);
+    let template = dbc.rows.iter().find(|r| r[1] == like && is_map_wide(r));
     let mut row = template
-        .context("Light.dbc has no map-wide light for map 0")?
+        .with_context(|| format!("map {like} has no map-wide light to copy"))?
         .clone();
     row[0] = 1 + dbc.rows.iter().map(|r| r[0]).max().unwrap_or(0);
     row[1] = map;
@@ -151,7 +183,10 @@ mod tests {
         (local[0], local[2], local[7]) = (40, 1, 5);
         let mut wide = vec![0; 15];
         (wide[0], wide[7]) = (1, 12);
-        let out = add_light(&table(vec![local, wide]), 900).unwrap();
+        let stock = table(vec![local, wide]);
+        assert_eq!(lit_maps(&stock).unwrap(), [0]);
+        assert!(add_light(&stock, 900, 1).is_err());
+        let out = add_light(&stock, 900, 0).unwrap();
         let row = &Dbc::parse(&out, 15).unwrap().rows[2];
         assert_eq!((row[0], row[1], row[2], row[7]), (41, 900, 0, 12));
     }

@@ -1,5 +1,6 @@
 //! Read-only access to a stock 3.3.5a client's MPQ archives.
 
+use crate::{model::Model, spec::asset_path};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 use wow_mpq::PatchChain;
@@ -55,5 +56,26 @@ impl Client {
 
     pub fn contains(&self, name: &str) -> bool {
         self.chain.contains_file(name)
+    }
+
+    pub fn model(&mut self, name: &str) -> Result<Model> {
+        Model::parse(&self.read(name)?).with_context(|| format!("reading {name}"))
+    }
+
+    /// Every ground texture and world model in the client, in the spec's form.
+    pub fn assets(&mut self) -> Result<Vec<String>> {
+        let files = self.chain.list().context("listing the client's files")?;
+        let mut names: Vec<String> = files
+            .iter()
+            .map(|f| asset_path(&f.name))
+            .filter(|n| {
+                // `_s` files hold the shine of the texture they are named after.
+                let texture = n.starts_with("tileset/") && n.ends_with(".blp");
+                texture && !n.ends_with("_s.blp") || n.starts_with("world/") && n.ends_with(".m2")
+            })
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        Ok(names)
     }
 }
