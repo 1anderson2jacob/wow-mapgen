@@ -46,6 +46,8 @@ PLANKS = "world/wmo/northrend/vrykulbuildings/vr_footbridge_01.wmo"
 ROPE_BRIDGE = "world/wmo/azeroth/collidable doodads/stranglethorn/ropebridge/ropebridge.wmo"
 BARREL = "world/generic/passivedoodads/barrel/barrel01.m2"
 HEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "buildings.tsv")
+MINE = "world/wmo/dungeon/md_goldmine/md_goldmine_1room.wmo"
+CRYPT = "world/wmo/dungeon/md_cryptonerm/md_cryptonerm.wmo"
 ROAD = [[-60, 500], [-120, 260], [-400, -300]]
 
 # Types of liquid in the files, and how deep players can stand.
@@ -210,6 +212,8 @@ class Files:
             self.features = {int(k.split("-")[1]): v for k, v in json.load(f)["features"].items()}
         # Rows and columns of a chunk's 8x8 squares where grass is turned off.
         self.bare = {}
+        # Rows and columns of a chunk's 4x4 squares where the ground is left out.
+        self.holes = {}
         for tile in tiles:
             self.read(root, name, *tile)
 
@@ -250,6 +254,8 @@ class Files:
             self.lists[key] = {ids[r] for r in check.unpack(f"{refs}I", d, chunk + ref + 8)}
             rows = check.unpack("8B", d, head + 0x50)
             self.bare[key] = {(r, k) for r in range(8) for k in range(8) if rows[r] >> k & 1}
+            bits = check.unpack("H", d, head + 0x3C)[0]
+            self.holes[key] = {(k // 4, k % 4) for k in range(16) if bits >> k & 1}
             count = check.unpack("I", d, head + 0x38)[0]
             listed = check.unpack(f"{count}I", d, chunk + ref + 8 + 4 * refs)
             self.building_lists[key] = {buildings[r] for r in listed}
@@ -302,6 +308,11 @@ class Files:
             (p, q), far, along = ((nw, sw) if u < 0 else (ne, se)), abs(u), v
         f = along / far / 2 + 0.5 if far else 0.5
         return middle * (1 - 2 * far) + 2 * far * (p * (1 - f) + q * f)
+
+    def is_open(self, x, y):
+        """Whether the ground is left out at a point."""
+        key, south, east = self.locate(x, y)
+        return (int(south / CHUNK * 4), int(east / CHUNK * 4)) in self.holes[key]
 
     def depth(self, x, y):
         """The type of water at a point and its depth. (0, 0) if it is dry."""
@@ -591,7 +602,7 @@ def test_buildings(server):
     warnings = [line for line in said.splitlines() if line.startswith("WARNING")]
     expect(len(warnings) == 2 and warnings[0].startswith("WARNING building-2 ")
            and "coming through its floor" in warnings[0]
-           and "building-4 has rooms" in warnings[1],
+           and "building-4 has rooms below the ground" in warnings[1],
            "a farm on a slope and a cellar get a warning, and a farm on level ground doesn't")
     x, y, z, width = map(float, re.search(
         r"points \[\[(\S+), (\S+), (\S+)\]\] and width (\d+)", said).groups())
@@ -628,7 +639,7 @@ class Walker:
     """Walks over the triangles of some buildings on level ground, to try the
     server's routes. Knows no furniture. The server allows steps of 0.9 yards,
     and on a slope its heights are up to 0.2 off."""
-    BUCKET, STEP, SLACK = 2, 1.1, 0.6
+    BUCKET, STEP, SLACK, BUMP = 2, 1.1, 0.6, 0
 
     def __init__(self, ground, buildings, solid):
         self.ground, self.near = ground, {}
@@ -683,7 +694,8 @@ class Walker:
             steps = max(1, round(math.hypot(bx - ax, by - ay) / 0.1))
             for i in range(1, steps + 1):
                 nx, ny = ax + (bx - ax) * i / steps, ay + (by - ay) * i / steps
-                floors = [h for h, stands in self.surfaces(nx, ny) if stands and abs(h - z) <= self.STEP]
+                floors = [h for h, stands in self.surfaces(nx, ny)
+                          if abs(h - z) <= (self.STEP if stands else self.BUMP)]
                 # Low steep edges are stepped over, also at a slant.
                 lost = 0 if floors else lost + math.hypot(nx - x, ny - y)
                 if lost > self.SLACK:
@@ -716,8 +728,10 @@ def test_floors(servers, client, binary):
 
     roots, groups = read_buildings(client, binary, {m for m, _, _ in places})
     solid = {p: [t for g in some for t in triangles(g)] for p, some in groups.items()}
-    buildings = [{"path": m, "at": (*at, ground + usual[m]), "facing": facing, "lean": (0, 0)}
-                 for m, at, facing in places]
+    # Some are lifted a bit, so that no ground shows on their floors.
+    lifts = {int(n): float(z) for n, z in re.findall(r"building-(\d+): .*stands (\S+) yd higher than usual", said)}
+    buildings = [{"path": m, "at": (*at, ground + usual[m] + lifts.get(n, 0)), "facing": facing, "lean": (0, 0)}
+                 for n, (m, at, facing) in enumerate(places, 1)]
     walker = Walker(ground, buildings, solid)
 
     rng, points = random.Random(6), []
@@ -1144,6 +1158,181 @@ class HillWalker(Walker):
         return super().surfaces(x, y)
 
 
+class DigWalker(HillWalker):
+    """One that also knows holes, and bumps into the ground everywhere else. The
+    rough floors of mines have low bumps with steep sides."""
+    BUMP = 0.4
+
+    def surfaces(self, x, y):
+        out = super().surfaces(x, y)
+        if self.files.is_open(x, y):
+            out.remove((self.ground, True))
+        return out
+
+    def hits(self, p, q):
+        if not self.files.is_open(*q[:2]):
+            # The body is a yard or more above the feet.
+            above = self.files.height(*q[:2]) - (q[2] - 1)
+            if self.STEP < above < 1.7:
+                return True
+        return super().hits(p, q)
+
+    def between(self, p, q, z):
+        """Whether a wall is between two points, for a body that stands at height `z`."""
+        steps = [[a + (b - a) * i / 5 for a, b in zip(p, q)] for i in range(6)]
+        return any(self.hits((*a, z + up), (*b, z + up))
+                   for a, b in zip(steps, steps[1:]) for up in (0.4, 1, 1.7))
+
+
+def test_holes(servers, root, client, binary):
+    """A cellar, a mine in a hill and a crypt, each with holes in the ground."""
+    name, tile, server = "Below", [31, 32], servers.all[0]
+    at = {"map": name, "label": "dig"}
+    server.ok("create_map", **at, id=908, name=name, tiles=[tile], base_height=20,
+              base_texture=GROUND + "elwynngrassbase.blp")
+    listed = server.ok("find_assets", kind="building", words="md_goldmine_1room")
+    mouth = re.search(r"a cave.* mouth is (\d+) yd to the front and (\d+) yd to the left of the origin and "
+                      r"opens to the front\. The ground there has to be (\S+) yd lower than at the origin, and the hill can "
+                      r"start (\d+) yd behind it", listed)
+    expect(mouth, "find_assets says where a mine has its mouth, and how high its hill has to be")
+    front, left, lower, back = map(float, mouth.groups())
+    x, y = -400, 150
+    said = server.ok("add_features", **at, features=[
+        {"kind": "building", "model": INN, "at": [-153, 420], "facing": 30},
+        {"kind": "building", "model": MINE, "at": [x, y]}])
+    warnings = [line for line in said.splitlines() if line.startswith("WARNING")]
+    fit = re.search(r"WARNING building-1 has rooms below the ground.*"
+                    r"With at \[(\S+), (\S+)\](?: and facing (\d+))? it fits", said)
+    buried = re.search(r"WARNING building-2 can't be entered: its mouth at (\S+), (\S+) is (\S+) yd below", said)
+    expect(len(warnings) == 2 and fit and buried and abs(float(buried[3]) - lower) < 0.2
+           and math.dist((float(buried[1]), float(buried[2])), (x + front, y + left)) < 1.5,
+           "a cellar whose hole would stick out and a mine on level ground get a warning")
+
+    # The advice for the inn, a hill for the mine as find_assets describes it, and
+    # then whatever the warnings say.
+    server.ok("change_feature", **at, id="building-1", set={
+        "at": [float(fit[1]), float(fit[2])], "facing": float(fit[3] or 30)})
+    server.ok("remove_features", **at, ids=["building-2"])
+    foot = x + front - back
+    said = server.ok("add_features", **at, features=[
+        {"kind": "level", "points": [[foot, y, 20], [foot - 40, y, 64], [foot - 110, y, 64]],
+         "width": 110, "edge": 20},
+        # On a slope, the ground at its origin isn't as high as the mine needs.
+        {"kind": "building", "model": MINE, "at": [x, y], "raise": round(lower - 1.1 * (foot - x), 1)},
+        {"kind": "building", "model": CRYPT, "at": [-150, 150]},
+        {"kind": "scatter", "models": [{"model": BUSH}], "density": 100, "spacing": 1.5}])
+    for uid, ax, ay, facing in re.findall(
+            r"WARNING (building-\d+) has rooms.*?With at \[(\S+), (\S+)\](?: and facing (\d+))? it fits", said):
+        said = server.ok("change_feature", **at, id=uid, set={
+            "at": [float(ax), float(ay)], **({"facing": float(facing)} if facing else {})})
+    said = server.ok("get_map", map=name)
+    said_before = said
+    leads = re.findall(r"(building-\d+): players can reach .*; .*holes? in the ground leads? into it", said)
+    expect("WARNING" not in said and leads == ["building-1", "building-4", "building-5"],
+           "with that advice, all three can be entered through holes, without a warning")
+
+    server.ok("build_map", map=name)
+    files = Files(os.path.join(root, "out", name), name, [tile])
+    _, groups = read_buildings(client, binary, {INN, MINE, CRYPT})
+    solid = {p: [t for g in some for t in triangles(g)] for p, some in groups.items()}
+    walker = DigWalker(files, solid)
+    holes = [(key, hole) for key, some in files.holes.items() for hole in some]
+    # Players fall where there is nothing to land on, if they can get there: from a
+    # floor beside it, without a wall between.
+    side, beside = CHUNK / 4 / 20, {}
+    for number, ((tx, ty, ix, iy), (row, col)) in enumerate(holes):
+        north = MIDDLE - ty * TILE - iy * CHUNK - row * CHUNK / 4
+        west = MIDDLE - tx * TILE - ix * CHUNK - col * CHUNK / 4
+        for i in range(20 * 20):
+            p = north - (i // 20 + 0.5) * side, west - (i % 20 + 0.5) * side
+            lowest = min((z for z, _ in walker.surfaces(*p)), default=math.inf)
+            if lowest < files.height(*p) + 1:
+                continue
+            for dx, dy in (side, 0), (-side, 0), (0, side), (0, -side):
+                q = p[0] + dx, p[1] + dy
+                for z, stands in walker.surfaces(*q):
+                    if stands and z + walker.STEP < lowest and not walker.between(q, p, z):
+                        beside.setdefault((round(q[0], 2), round(q[1], 2)), []).append((number, i, z))
+    falls, spots = [set() for _ in holes], list(beside)
+    for q, text in zip(spots, servers.inspect(spots, name) if spots else []):
+        for number, i, z in beside[q]:
+            if any(abs(float(h) - z) < 0.3 for h in re.findall(r" at (\S+) yd[^\n]*: walkable, region 1", text)):
+                falls[number].add(i)
+    gaps = [round(len(some) * side ** 2, 1) for some in falls]
+    expect(len(holes) >= 3 and max(gaps) < 1,
+           f"in the files, players can fall through {gaps} sq yd of the {len(holes)} holes")
+    # Ground that lies in a room or on its stairs: above a floor, with nothing between.
+    lying = {}
+    for uid in (1, 5):
+        b, count = files.buildings[uid], 0
+        south, north = (int((MIDDLE - b["box"][k]) / 0.4) for k in (5, 2))
+        east, west = (int((MIDDLE - b["box"][k]) / 0.4) for k in (3, 0))
+        for i in range(south, north):
+            for j in range(east, west):
+                p = i * 0.4, j * 0.4
+                if files.is_open(*p):
+                    continue
+                ground = files.height(*p)
+                all_ = [q for q in walker.surfaces(*p) if q != (walker.ground, True)]
+                below = [q for q in all_ if q[0] < ground]
+                above = [q for q in all_ if q[0] >= ground]
+                count += bool(below and above and below[-1][1] and ground - below[-1][0] > 1.2)
+        lying[uid] = round(count * 0.16, 1)
+    expect(max(lying.values()) < 2.5, f"in the files, no ground is left in the inn or the crypt: {lying} sq yd")
+    # The hall of the inn is sunken. Whoever stands on ground in there is outdoors to
+    # the client, which then stops drawing the inn.
+    b, count, gaps = files.buildings[1], 0, []
+    for i in range(-30, 31):
+        for j in range(-30, 31):
+            p = turned(b, (i / 2, j / 2, 0))[:2]
+            level = [h - files.height(*p) for h, stands in walker.surfaces(*p) if stands and h != walker.ground]
+            gaps += [min(level, key=abs)] if level and min(map(abs, level)) < 0.6 else []
+    expect(len(gaps) > 300 and min(gaps) > 0.05 and "stands 0.26 yd higher than usual" in said_before,
+           f"the inn is lifted, and its {len(gaps)} spots of floor are {min(gaps):.2f} yd or more above the ground")
+    grown = [m for m in files.models.values() if files.is_open(m[1], m[2])]
+    bare = all({(2 * r + i, 2 * c + j) for i in (0, 1) for j in (0, 1)} <= files.bare[key]
+               for key, (r, c) in holes)
+    expect(len(files.models) > 1000 and not grown and bare, "no bush and no grass grows in them")
+
+    # The lowest floors that the server says can be walked on.
+    rng, faults, depths = random.Random(9), [], []
+    for uid in (1, 4, 5):
+        b = files.buildings[uid]
+        spots = [[round(rng.uniform(MIDDLE - b["box"][5], MIDDLE - b["box"][2]), 2),
+                  round(rng.uniform(MIDDLE - b["box"][3], MIDDLE - b["box"][0]), 2)] for _ in range(160)]
+        goals = []
+        for p, text in zip(spots, servers.inspect(spots, name)):
+            for z in re.findall(rf"floor of building-{uid} at (\S+) yd \(height \S+\), under a roof: "
+                                r"walkable, region 1$", text, re.M):
+                # Not on top of furniture, which isn't in the building's own files.
+                if float(z) < files.height(*p) - 3 and any(
+                        stands and abs(h - float(z)) < 0.3 for h, stands in walker.surfaces(*p)):
+                    goals.append([*p, float(z)])
+        goals = sorted(goals, key=lambda g: g[2])[:4] + rng.sample(goals, min(8, len(goals)))
+        depths.append(round(max((files.height(*g[:2]) - g[2] for g in goals), default=0), 1))
+        for goal, said in zip(goals, servers.map(goals, lambda s, g: s.ok(
+                "find_route", map=name, **{"from": [-60, 280], "to": g}))):
+            way = [tuple(map(float, m)) for m in re.findall(r"^  (\S+), (\S+), ([-\d.]+)", said, re.M)]
+            fault = walker.walk(way) if said.startswith("Yes") else "no route"
+            if fault:
+                faults.append((goal, fault))
+    expect(not faults and min(depths) > 5,
+           f"routes lead {depths} yd below the ground and can be walked in the files; faults: {faults[:4]}")
+
+    key, (row, col) = holes[0]
+    spot = [round(MIDDLE - key[1] * TILE - key[3] * CHUNK - (row + 0.5) * CHUNK / 4, 1),
+            round(MIDDLE - key[0] * TILE - key[2] * CHUNK - (col + 0.5) * CHUNK / 4, 1)]
+    said = server.ok("add_features", **at, features=[{"kind": "object", "model": BARREL, "at": spot}])
+    expect(re.search(r"WARNING object-\d+ stands where the ground is open", said),
+           "a barrel over a hole gets a warning")
+
+    said = server.ok("change_feature", **at, id="building-1", set={"filled": True})
+    expect("building-1: players can reach" in said and "building-1 has" not in said
+           and not re.search(r"building-1: .*hole", said), "a filled cellar gets no hole and no warning")
+    text = server.ok("inspect", map=name, points=[[-150, 150]])
+    expect("under a roof" in text, "the others stay as they are")
+
+
 def test_bridges(server, root, client, binary):
     """Bridges over a river and a gorge, one of them with a higher bank."""
     name, tile = "Bridges", [31, 32]
@@ -1395,6 +1584,61 @@ def test_history(server, root, ids):
     server.ok("restore", map=MAP, revision=1)
 
 
+def test_trees(server, root, added, summary, before, rng):
+    """The scattered things of the first map, changes to them, and undoing those."""
+    things = {u: m for u, m in before.models.items() if u > len(added)}
+    counts = [int(n) for n in re.findall(r"scatter-\d+: (\d+) things", summary)]
+    expect(len(counts) == 3 and sum(counts) == len(things),
+           f"{len(things)} scattered things, as the summary says")
+    nearest = min(road_distance(m[1], m[2]) for m in things.values())
+    expect(nearest >= 6 - 0.01, f"nothing scattered within {nearest:.1f} yd of the road's middle")
+
+    wet = max(before.depth(m[1], m[2])[1] for m in things.values())
+    expect(wet < 0.01, "nothing scattered stands in water")
+
+    # Look up some trees in the files, and move one and remove two.
+    chosen = rng.sample([m for m in things.values() if "canopy" in m[0]], 20)
+    ids = []
+    for text, model in zip(server.inspect([[m[1], m[2]] for m in chosen]), chosen):
+        found = re.search(r"  0\.0 yd from (scatter\S+) \((\S+)\)", text)
+        ids.append(found[1] if found and found[2] == model[0] else None)
+    expect(None not in ids, "inspect finds 20 trees where the files have them")
+    server.ok("change_feature", map=MAP, label="tidy trees", id=ids[0],
+              set={"at": [-200, 100], "scale": 2})
+    server.ok("remove_features", map=MAP, label="tidy trees", ids=ids[1:3])
+    after = build(server, root)
+    old, new = set(before.models.values()), set(after.models.values())
+    moved = [(round(m[1], 1), round(m[2], 1), m[5]) for m in new - old]
+    expect(old - new == set(chosen[:3]) and moved == [(-200, 100, 2)],
+           f"moving 1 tree and removing 2 leaves the other {len(old & new)} models alone")
+
+    for what, tool, arguments in [
+        ("a removed tree", "change_feature", {"id": ids[1], "set": {"scale": 1}}),
+        ("a tree that was never there", "remove_features", {"ids": ["scatter-1/1.1"]}),
+        ("to move a tree off the map", "change_feature", {"id": ids[4], "set": {"at": [9000, 0]}}),
+        ("a model the client doesn't have", "change_feature",
+         {"id": ids[4], "set": {"model": "world/none.m2"}}),
+        ("the same tree twice", "remove_features", {"ids": [ids[3], ids[3]]}),
+    ]:
+        expect(not server.call(tool, map=MAP, label="bad", **arguments)[1], f"{tool} refuses {what}")
+    # It has no _s file, so the client draws it bright green.
+    green = GROUND + "elwynnrockbase.blp"
+    said, worked = server.call("add_features", map=MAP, label="bad",
+                               features=[{"kind": "paint", "texture": green}])
+    expect(not worked and "_s file" in said, "add_features refuses a texture without shine")
+    listed = server.ok("find_assets", kind="texture", words="elwynnrock")
+    expect("elwynnrock2base.blp" in listed and green not in listed, "find_assets leaves it out")
+
+    test_history(server, root, ids)
+    again = build(server, root)
+    # The ids of scattered things in the files count on from the last feature's.
+    expect(sorted(again.models.values()) == sorted(before.models.values())
+           and again.heights == before.heights
+           and again.buildings == before.buildings
+           and again.layers == before.layers and again.water == before.water,
+           "building the restored map gives the first build again")
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
@@ -1419,67 +1663,19 @@ def main():
             village = pool.submit(test_buildings, Server(binary, client, root))
             floors = pool.submit(test_floors, Servers(4, binary, client, root), client, binary)
             things = pool.submit(test_things, Server(binary, client, root), root, client, binary)
+            holes = pool.submit(test_holes, Servers(4, binary, client, root), root, client, binary)
             bridges = pool.submit(test_bridges, Server(binary, client, root), root, client, binary)
             trunks = pool.submit(test_trunks, Server(binary, client, root), root, client, binary)
             for w in work:
                 expect(*w.result())
+            # Nothing else reads that map from here on.
+            test_trees(server, root, added, summary, before, rng)
             village.result()
             floors.result()
             things.result()
             trunks.result()
             bridges.result()
-
-        things = {u: m for u, m in before.models.items() if u > len(added)}
-        counts = [int(n) for n in re.findall(r"scatter-\d+: (\d+) things", summary)]
-        expect(len(counts) == 3 and sum(counts) == len(things),
-               f"{len(things)} scattered things, as the summary says")
-        nearest = min(road_distance(m[1], m[2]) for m in things.values())
-        expect(nearest >= 6 - 0.01, f"nothing scattered within {nearest:.1f} yd of the road's middle")
-
-        wet = max(before.depth(m[1], m[2])[1] for m in things.values())
-        expect(wet < 0.01, "nothing scattered stands in water")
-
-        # Look up some trees in the files, and move one and remove two.
-        chosen = rng.sample([m for m in things.values() if "canopy" in m[0]], 20)
-        ids = []
-        for text, model in zip(server.inspect([[m[1], m[2]] for m in chosen]), chosen):
-            found = re.search(r"  0\.0 yd from (scatter\S+) \((\S+)\)", text)
-            ids.append(found[1] if found and found[2] == model[0] else None)
-        expect(None not in ids, "inspect finds 20 trees where the files have them")
-        server.ok("change_feature", map=MAP, label="tidy trees", id=ids[0],
-                  set={"at": [-200, 100], "scale": 2})
-        server.ok("remove_features", map=MAP, label="tidy trees", ids=ids[1:3])
-        after = build(server, root)
-        old, new = set(before.models.values()), set(after.models.values())
-        moved = [(round(m[1], 1), round(m[2], 1), m[5]) for m in new - old]
-        expect(old - new == set(chosen[:3]) and moved == [(-200, 100, 2)],
-               f"moving 1 tree and removing 2 leaves the other {len(old & new)} models alone")
-
-        for what, tool, arguments in [
-            ("a removed tree", "change_feature", {"id": ids[1], "set": {"scale": 1}}),
-            ("a tree that was never there", "remove_features", {"ids": ["scatter-1/1.1"]}),
-            ("to move a tree off the map", "change_feature", {"id": ids[4], "set": {"at": [9000, 0]}}),
-            ("a model the client doesn't have", "change_feature",
-             {"id": ids[4], "set": {"model": "world/none.m2"}}),
-            ("the same tree twice", "remove_features", {"ids": [ids[3], ids[3]]}),
-        ]:
-            expect(not server.call(tool, map=MAP, label="bad", **arguments)[1], f"{tool} refuses {what}")
-        # It has no _s file, so the client draws it bright green.
-        green = GROUND + "elwynnrockbase.blp"
-        said, worked = server.call("add_features", map=MAP, label="bad",
-                                   features=[{"kind": "paint", "texture": green}])
-        expect(not worked and "_s file" in said, "add_features refuses a texture without shine")
-        listed = server.ok("find_assets", kind="texture", words="elwynnrock")
-        expect("elwynnrock2base.blp" in listed and green not in listed, "find_assets leaves it out")
-
-        test_history(server, root, ids)
-        again = build(server, root)
-        # The ids of scattered things in the files count on from the last feature's.
-        expect(sorted(again.models.values()) == sorted(before.models.values())
-               and again.heights == before.heights
-               and again.buildings == before.buildings
-               and again.layers == before.layers and again.water == before.water,
-               "building the restored map gives the first build again")
+            holes.result()
     sys.exit(bool(failed))
 
 

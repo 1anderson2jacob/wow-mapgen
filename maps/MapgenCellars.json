@@ -1,0 +1,124 @@
+{
+  "id": 905,
+  "name": "Mapgen Cellars",
+  "tiles": [[31, 32]],
+  "base_height": 20.0,
+  "base_texture": "tileset/elwynn/elwynngrassbase.blp",
+  "light_from_map": 0,
+  "area_id": 12,
+  "last_feature": 18,
+  "features": {
+    "noise-1": {
+      "kind": "noise",
+      "note": "a little life in the ground",
+      "height": 3.0,
+      "scale": 90.0,
+      "seed": 1
+    },
+    "level-2": {
+      "kind": "level",
+      "note": "hill over the mine: starts 9 yd behind its mouth, 16.2 yd higher",
+      "points": [[-419.0, 150.0, 36.2]],
+      "width": 126.0,
+      "edge": 12.0
+    },
+    "level-3": {
+      "kind": "level",
+      "note": "way to the mine",
+      "points": [[-326.0, 153.0, 20.0], [-250.0, 170.0, 20.0]],
+      "width": 20.0,
+      "edge": 4.0
+    },
+    "level-4": {
+      "kind": "level",
+      "note": "mountainside over the den: starts 19 yd behind the lip of its mouth and rises steadily, as around stock dens",
+      "points": [[-413.5, 420.0, 20.0], [-437.1, 420.0, 46.0], [-505.0, 420.0, 46.0]],
+      "width": 70.0,
+      "edge": 24.0
+    },
+    "level-5": {
+      "kind": "level",
+      "note": "way to the den",
+      "points": [[-388.0, 420.0, 20.0], [-250.0, 400.0, 20.0]],
+      "width": 20.0,
+      "edge": 4.0
+    },
+    "level-6": {
+      "kind": "level",
+      "note": "inn",
+      "points": [[-130.0, 390.0, 20.0]],
+      "width": 80.0,
+      "edge": 14.0
+    },
+    "level-7": {
+      "kind": "level",
+      "note": "crypt",
+      "points": [[-130.0, 150.0, 20.0]],
+      "width": 64.0,
+      "edge": 14.0
+    },
+    "level-8": {
+      "kind": "level",
+      "note": "road",
+      "points": [[-250.0, 60.0, 20.0], [-250.0, 480.0, 20.0]],
+      "width": 10.0,
+      "edge": 8.0
+    },
+    "paint-9": {
+      "kind": "paint",
+      "texture": "tileset/elwynn/elwynnrock2base.blp",
+      "slope": [28.0, 42.0]
+    },
+    "paint-10": {
+      "kind": "paint",
+      "texture": "tileset/elwynn/elwynncobblestonebase.blp",
+      "points": [[-250.0, 60.0], [-250.0, 480.0]],
+      "width": 7.0,
+      "edge": 4.0
+    },
+    "building-11": {
+      "kind": "building",
+      "model": "world/wmo/azeroth/buildings/goldshireinn/goldshireinn.wmo",
+      "at": [-132.08, 392.08],
+      "furniture": "Set_A"
+    },
+    "building-12": {
+      "kind": "building",
+      "model": "world/wmo/dungeon/md_goldmine/md_goldmine_1room.wmo",
+      "at": [-377.3, 152.34]
+    },
+    "building-13": {
+      "kind": "building",
+      "model": "world/wmo/dungeon/md_caveden/md_mushroomden.wmo",
+      "at": [-400.0, 420.0]
+    },
+    "building-14": {
+      "kind": "building",
+      "model": "world/wmo/dungeon/md_cryptonerm/md_cryptonerm.wmo",
+      "at": [-129.48, 150.52],
+      "furniture": "Set_KingTomb"
+    },
+    "scatter-15": {
+      "kind": "scatter",
+      "models": [{
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy01.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreecanopy02.m2"
+      }, {
+        "model": "world/azeroth/elwynn/passivedoodads/trees/elwynntreemid01.m2"
+      }],
+      "density": 7.0,
+      "seed": 15
+    },
+    "building-16": {
+      "kind": "building",
+      "note": "stays full of earth",
+      "model": "world/wmo/dungeon/md_shipwreck/shipwreck_d.wmo",
+      "at": [-60.0, 270.0],
+      "facing": 70.0,
+      "lean_front": 8.0,
+      "lean_right": -20.0,
+      "filled": true
+    }
+  }
+}

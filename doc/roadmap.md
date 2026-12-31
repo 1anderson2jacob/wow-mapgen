@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 30, 2026 · updated after building bridges in 2e. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Dec 31, 2026 · updated after finishing 2f. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -28,6 +28,9 @@ An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human 
 - A bridge goes between two points, one on each bank. If its length doesn't fit, it goes in the middle with a warning that names others. It is tilted by up to 5 degrees to meet both banks (the user, 30 Dec 2026). **[impl]**
 - Uneven ground under a building gets a warning; nothing flattens it unasked (the user, 29 Dec 2026). **[impl]**
 - Buildings stand at the height Blizzard usually gives them (the user, 29 Dec 2026). **[impl]**
+- The tool makes the holes in the ground by itself, from the building's shape, and a building can be marked as filled with earth (the user, 30 Dec 2026). **[impl]**
+- A hole that would stick out beyond the building stays shut, and a warning names the nearest position that fits. The tool doesn't move the building itself (the user, 30 Dec 2026). **[impl]**
+- The agent shapes the hill around a mine or cave. Nothing makes one unasked, but `find_assets` and the warnings say exactly what it has to be like (the user, 30 Dec 2026). **[impl]**
 - Choices such as the viewer are the user's: ask, don't settle them.
 
 The milestones and their order are Claude's proposal, not decisions the user has made one by one.
@@ -83,6 +86,27 @@ These took testing to find out, so don't assume otherwise without a new test.
 - Of 1,617 openings between rooms that are about the size of a door, 99% are at least 2 yards wide and half at least 3.8. Only 705 buildings mark such openings, so they are no way to find doors.
 - Indoors, the ground is split into columns of about a quarter of a yard. Twice that is too coarse: one of two farms came out shut. With steps measured from floor to floor, turning a building changes the area that can be reached by 0.2% to 4.4%, on six test buildings at five angles.
 
+**Holes in the ground**
+
+- The chunk header has 16 bits at 0x3c, one for each square of 8.33 yards. The lowest is the north-west one, and they go east first. Of 7,765 stock holes in chunks where the ground cuts through an open room of a building, 4,324 are on such a square that way, and at most 2,539 in any other order (30 Dec 2026).
+- The rule for where to open comes from the model alone: the ground runs between a floor and its ceiling, and players could walk into rooms below the ground if it didn't. It also finds wrecks and ruins that Blizzard leaves full of earth, such as all 58 placements of the four most common shipwrecks. So `filled` is there for those.
+- A hole that is safe can still be wrong. On the first `MapgenCellars`, the user saw the void beside the mine's exit, a square pit in the hill above it, and ground across half of the cellar stairs, where a strip 1.5 yards wide had been left free (31 Dec 2026). So a hole now has to pass four tests:
+  - Nobody can fall out of the world there.
+  - Nobody can see the void through it, from anywhere a player or the camera can be. `src/ground/sight.rs` follows lines of sight, and knows that the client draws most walls from one side only. Of 526 stock holes over rooms, 352 show at most half a square yard of void and 442 at most two. Blizzard hides some of it behind loose rocks. Ours may show 1; the slit that the user saw was 1.1.
+  - It makes no pit deeper than 3 yards outside of the rooms. 495 of those 526 have at most 2 square yards of that.
+  - No ground that shows is left beside the open part of a room, for more than a yard. Stock inns never have any on their stairs; stock caves have some over ledges at their sides.
+- The lip of a cave's mouth goes far below its floor. At most stock dens, the ground is about 2.2 yards above the lip, and half a yard to a yard below the floor behind it. So we take the floor behind the lip, less half a yard. The first version took the lip, and the den stood 2.5 yards too high (the user, 31 Dec 2026).
+- Blizzard's dens lie in mountainsides, not in hills with a front: around 26 of them, the ground is flat up to about 17 yards behind the lip, then rises by 1.0 to 1.3 yards per yard, on over the rock and far beyond it, and is a bit higher at the sides. Our flat hills left the rocks standing free, with trenches and spikes of ground between them (the user, 31 Dec 2026). On a slope like Blizzard's, a den opened at the first try with every start and steepness that we tried.
+- Blizzard's hills start where the rooms of a cave get a roof, 18 yards behind the mouth of a den. `find_assets` says how far that is. Whether a cave then fits depends on how it lies on the grid, to within a yard, so the tool tries up to 24 places.
+- An inn that is put down anywhere would leave about 35 square yards open. Of 16 stock inns with holes, 14 face along the grid.
+- A level floor just below the ground shows grass, and only where the camera looks outdoors through a door or a window. On stock maps, only 3 of 486 placements have a hall like that, all of them inns, and Blizzard dug 6 to 8 holes under each. We lift such a building instead, by up to 0.3 yards, until the floor is 0.1 above the ground. On level ground that concerns 5 of 579 buildings (31 Dec 2026).
+- The rock over a cave's mouth is an open sheet at its back. At all stock dens and nearly all other stock caves, that edge is in the ground along its full length. A warning says how high the ground has to be (31 Dec 2026).
+- What makes a building a cave is that nothing covers its ceilings from above. In mines, dens and tunnels, that is more than 0.4 of their rooms, in ogre mounds 0.26, and in nearly all other buildings less than 0.2.
+- On Blizzard's own ground, 33 caves with holes in a sample: 17 open as they stand, 9 a few yards away, 6 not at all. At dens, the squares that our rule asks for are nearly always the ones that Blizzard opened. The rule is stricter than Blizzard, because it doesn't count on loose rocks to hide a gap (31 Dec 2026).
+- Of 36 cellars and crypts put on level ground at random, 12 fit at the place that the warning names, and 24 nowhere near: most of those, such as dwarven houses, are made for a hillside. Of 20 caves in a mountainside made from what `find_assets` says, 14 open; the other six are oubliettes and dwarven houses, which only count as caves by their ceilings (31 Dec 2026).
+- AzerothCore's pathing data for `MapgenCellars` agrees with ours below the ground: of 317 floors that either reaches away from walls, both reach 310. On the first version it didn't reach the inn's cellar, and we took that for a quirk of its grid. In fact it was the ground on the stairs, which the user then ran into. So a disagreement there is worth following up (31 Dec 2026).
+- 12% of the stock chunks with holes list no building, so `check.py` can't demand one.
+
 **AzerothCore**
 
 - Its extractor only takes the furniture set that a placement names, not the basic set that comes with it.
@@ -119,7 +143,7 @@ You write something like "a wooded valley with a lake and a small village", and 
 | **2c Water** **[impl]** | Lakes, rivers and coast, and lava. Queries tell walking from swimming. | Water looks right and can be swum in the client, and the server agrees where it is. |
 | **2d Buildings from the outside** **[impl]** | Any building can be placed on the ground. It is solid, scatters keep off it, and furniture can be chosen. | The buildings look right in the client, and routes lead around them. |
 | **2e Indoors** **[impl]** | Floors, stairs and doorways, then bridges. Things can stand on a building's floor. | A player can walk in and upstairs, and `find_route` gives the same way. |
-| **2f Underground** | Holes in the ground, for cellars, mines and caves. | A player can walk into a mine and a cellar, and `find_route` gives the same way. |
+| **2f Underground** **[impl]** | Holes in the ground, for cellars, mines and caves. | A player can walk into a mine and a cellar, and `find_route` gives the same way. |
 
 Our answers for `MapgenHouses` were compared with AzerothCore's pathing data at 5,140 random floors (30 Dec 2026). Both reach 1,490 and neither reaches 3,206. Only we reach 175, of which 145 are narrow strips along walls and edges. Only AzerothCore reaches 269, of which 203 are in the shipwreck: it allows steps of up to 1.6 yards.
 
@@ -170,6 +194,9 @@ The largest risk is quality: a map can pass every check and still look empty or 
 - [ ] Should a bridge be able to lead from one building to another, such as between two giant trees? `between` only takes points on the ground.
 - [ ] Should maps have objects that players can interact with, such as chairs to sit in, doors, chests, mailboxes, ore and herbs, or portals? Models in a map or building are only scenery. Whatever reacts to a click is a game object that the server spawns from its database, often with the same model: AzerothCore has 2,185 kinds of chair with the model of our wooden one. So they would belong with creatures and quests, below.
 - [ ] Should there be deep sea that tires swimmers, to keep players from the edge of the map?
+- [x] Do holes look right in the client, and can players walk down into cellars, mines and caves? Yes: the inn, the mine, the den and the crypt on `MapgenCellars`, and the filled wreck (the user, 31 Dec 2026). It took four versions of the map, see Holes in the ground.
+- [x] Why did the inn and the character vanish at some camera angles (the user, 31 Dec 2026)? Its sunken hall is 0.16 yards below the ground, so grass showed on the floor. Whoever stands on it is outdoors to the client, which then stops drawing the rooms. Such buildings are lifted now.
+- [ ] Should pits that players can only jump into, such as the small oubliette, be opened too? Routes don't drop down, so the tool can't tell them from hollow foundations.
 - [x] Should 2c (water) come before 2b (undo)? Yes (the user, 29 Dec 2026).
 - [ ] Should a map have different sky, fog, zone names and music in different places? The whole map shares one of each today.
 - [ ] Web viewer or Noggit fork?
@@ -185,13 +212,15 @@ The largest risk is quality: a map can pass every check and still look empty or 
 - `tools/test_check.py` and `tools/test_server.py` test the checker, the server's answers, buildings and undo.
 - `tools/check.py` and `tools/check_mpq.py` run on every build. Each new rule must also pass on stock maps, or the rule is wrong.
 - `tools/test_server.py` also walks 60 routes into buildings over the triangles in the game's files, with code of its own. It compares things on floors with the same triangles, before and after their buildings are moved and turned.
+- `render.py`, in the handoff's `checks/render`, draws what a camera sees in the built files, with the void in blue. It showed the faults of the first `MapgenCellars` from the user's own viewpoints. `walk.py` looks around along the ways into buildings and counts the views of the void. It showed all three faults that the user had found, from the same places.
+- It also reads the holes from the files, walks routes down into a cellar, a mine and a crypt, and checks that players can't fall through beside them.
 - AzerothCore's extraction and pathing tools, as a second opinion on walkability.
 - In game: the user reports results.
 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (**done 30 Dec 2026**, seen in game by the user), then 2f underground.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (**done 30 Dec 2026**, seen in game by the user), 2f underground (**done 31 Dec 2026**, seen in game by the user). What is left is the zone itself.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

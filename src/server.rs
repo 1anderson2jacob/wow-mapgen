@@ -49,7 +49,20 @@ Grass grows by itself on textures that have it; find_assets shows which do.
 
 A building stands as high as Blizzard usually has it, on ground that has to be level: add a level \
 at least as wide first. A warning says where the ground doesn't fit. Routes lead through doorways \
-and up stairs. Cellars and mines can't be entered, because the ground has no holes yet.
+and up stairs.
+
+The ground opens by itself where it keeps players out of the rooms of a building, such as over the \
+stairs to a cellar or at the mouth of a mine. It opens in squares of 8.33 yards on a fixed grid. A \
+square that would stick out beyond the building stays shut, because players would fall out of the \
+world there. A warning then says at which position nearby, and with which facing, it fits: use that. \
+Facing 0, 90, 180 or 270 fits most often. Set `filled` on a wreck or ruin that should stay full of \
+earth. A cave or mine has to be covered by a hill that leaves its mouth free, and nothing makes that \
+hill for you: find_assets says where its mouth is and how much higher the ground at its origin has to \
+be. So first make a mountainside, as Blizzard does: a wide level with two points or more, flat at the \
+height of the mouth up to where find_assets says that the hill can start, and from there rising \
+steadily by 1.0 to 1.1 yards per yard until it is well above the ceilings, and then going on level. A \
+flat hill with a steep front leaves the rocks standing free, with gaps behind them. Then place the \
+cave, with a raise if the ground at its origin isn't as high as it needs, and then follow the warnings.
 
 A bridge is a building too, but give it `between`, a point on each bank, instead of `at` and \
 `facing`, and no level. Its ends then stand on the ground there, and it is tilted by up to 5 degrees \
@@ -712,6 +725,9 @@ fn point_report(world: &World, point: Point) -> String {
     } else {
         format!("slope {slope:.1} degrees down to the {down}")
     };
+    if world.ground.is_open(x, y) {
+        out += "\n  the ground is open here, for a way into a building";
+    }
     let water = world.ground.depth(x, y);
     if let Some((depth, source)) = water {
         out += &format!(

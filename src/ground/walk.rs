@@ -84,7 +84,7 @@ impl Ground {
         spot.checked_sub(self.cells.len())
     }
 
-    fn spot_of(&self, node: usize) -> Spot {
+    pub(super) fn spot_of(&self, node: usize) -> Spot {
         self.cells.len() + node
     }
 
@@ -291,7 +291,7 @@ impl Ground {
     }
 
     /// Whether players can get to a region from open ground.
-    fn is_reached(&self, region: u32) -> bool {
+    pub(super) fn is_reached(&self, region: u32) -> bool {
         region > 0 && self.regions[region as usize - 1].outside
     }
 

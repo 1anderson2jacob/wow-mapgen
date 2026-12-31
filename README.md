@@ -4,15 +4,16 @@ Generates World of Warcraft 3.3.5a maps from code, with the aim of letting an AI
 
 A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, water, ground textures, objects, buildings and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
 
-There are four maps so far, all made over MCP. All were tried in the 3.3.5a client on an AzerothCore server:
+There are six maps so far, all made over MCP. All were tried in the 3.3.5a client on an AzerothCore server:
 
 - `maps/MapgenTest.json`: a one-tile test map with a forest and a ridge.
 - `maps/Volcano.json`: nine tiles, with a volcano in a swamp, wetlands around that, and forest around it all.
 - `maps/MapgenHouses.json`: a one-tile test map with buildings.
 - `maps/MapgenTrees.json`: a one-tile test map with furniture upstairs in an abbey, and huts on a giant tree.
 - `maps/MapgenBridges.json`: a one-tile test map with six bridges over a river and a gorge.
+- `maps/MapgenCellars.json`: a one-tile test map with an inn with a cellar, a mine, a den, a crypt and a half-buried wreck.
 
-Cellars, mines and minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
+Minimap images aren't supported yet, and a map can have at most 16 tiles. [The roadmap](doc/roadmap.md) says what comes next.
 
 ## Set up
 
@@ -86,7 +87,7 @@ The game hides things under a yard in size when the camera is more than 30 yards
 
 A `building` places a whole WMO: a house, tower, castle or ruin. `find_assets` with kind `building` lists all 1,985, with their size and furniture sets.
 
-- **Height:** a building's origin can be at its floor, under its foundation or halfway up. So each one stands as far above the ground as Blizzard usually has it, from the table in `src/buildings.tsv`, and `raise` counts from there. `find_assets` says when that height is uncertain, or a guess because no stock map uses the building.
+- **Height:** a building's origin can be at its floor, under its foundation or halfway up. So each one stands as far above the ground as Blizzard usually has it, from the table in `src/buildings.tsv`, and `raise` counts from there. If the ground would show on the floor of a room, the building is lifted by up to 0.3 yards. `find_assets` says when that height is uncertain, or a guess because no stock map uses the building.
 - **Ground:** a building needs level ground, so put a `level` under it. If one side hangs in the air or the ground comes through the floor, a warning says which `level` would fit. Some buildings need higher ground in places, such as a tree whose trunks stand at different heights. The tool sees that from walls that are open at the bottom, and a warning says where.
 - **Furniture:** what is always there, plus one of the building's furniture sets if you name it.
 - **Leaning:** `lean_front` and `lean_right`, for ruins and wrecks. Buildings can't be scaled.
@@ -98,7 +99,16 @@ A `building` places a whole WMO: a house, tower, castle or ruin. `find_assets` w
   - The game doesn't show models of the map in a building's indoor rooms, which most large buildings have. So `build_map` writes a copy of the building with those things as its own furniture, and places that instead. The copies are in `World/wmo/mapgen` in the patch. One is as large as the original: 1.1 MB for the abbey.
   - A building can't stand in an indoor room of another. A warning says so.
 - **Objects in walls:** a warning says when an object stands more than half a yard in a building's wall, or by more than 30% of its size. If moving it straight out is enough, it says to where. Things inside other furniture get no warning, because Blizzard often places chairs and crates like that.
-- **Not yet:** cellars and mines need holes in the ground.
+
+### Cellars, mines and caves
+
+The ground opens by itself where it keeps players out of a building's rooms: over the stairs to a cellar, or where a hill crosses the mouth of a mine. A map's summary says how many holes lead into each building.
+
+- **Where:** the tool takes the ground out of every open room of the model and looks which rooms players could then walk into. The squares where the ground was in their way are opened.
+- **Gaps:** the game can only leave out squares of 8.33 yards, on a fixed grid. If one would stick out beyond the building, players would fall out of the world there or see the void, and it could leave a pit in a hillside. Such a square stays shut, and so do the building's others if its rooms can't be entered properly without it. A warning then names the nearest position where it fits, if there is one within about 4 yards along each axis. Most cellars fit best if they face north, south, east or west.
+- **Filled:** `"filled": true` keeps a building full of earth. That is for ruins and wrecks that are half buried, which Blizzard leaves like that too.
+- **Hills:** a cave or mine has to be covered by a hill, because from above players see through its ceilings. Nothing makes that hill unasked. `find_assets` says where the mouth is, how much higher or lower the ground there has to be than at the origin, and how far behind the mouth the hill can start. A mountainside works best, as on Blizzard's maps: a `level` that is flat up to there and then rises steadily, by about a yard per yard, until it is well above the ceilings. If the mouth is buried, a ceiling sticks out or the rock ends in the air, a warning says where and by how much.
+- **Pits:** a pit that players can only jump into, such as `prisonoubliette.wmo`, stays shut, because routes don't drop down.
 
 ### Bridges
 

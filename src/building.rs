@@ -34,6 +34,11 @@ pub struct Building {
     walls: Vec<[Point; 3]>,
     /// The number of the indoor room that each of those is in.
     rooms: Vec<Option<u32>>,
+    /// Triangles that players don't collide with, and both sides of those that
+    /// are drawn from both.
+    details: Vec<[Point; 3]>,
+    /// All that is drawn, and whether from both sides.
+    drawn: Vec<([Point; 3], bool)>,
     pub feet: Vec<Foot>,
     /// The first set is always there. A placement can add one of the others.
     pub sets: Vec<Set>,
@@ -66,6 +71,7 @@ impl Building {
         };
         let (mut walls, mut wet, mut used) = (vec![], false, HashMap::new());
         let (mut rooms, mut all, mut parts) = (vec![], vec![], vec![]);
+        let (mut details, mut drawn) = (vec![], vec![]);
         for i in 0..root.n_groups {
             let ParsedWmo::Group(g) = parse_wmo(&mut Cursor::new(group(i)?))? else {
                 bail!("group {i} is not a group of a building");
@@ -86,6 +92,16 @@ impl Building {
                 }
                 all.push(triangle);
                 let solid = is_solid(material.flags, material.material_id);
+                // Seen from both sides, a roof of one layer hides what is below it.
+                let look = root.materials.get(usize::from(material.material_id));
+                let both = look.is_some_and(|m| m.flags & TWO_SIDED != 0);
+                if look.is_some() {
+                    drawn.push((triangle, both));
+                }
+                if solid && both {
+                    let [a, b, c] = triangle;
+                    details.extend([triangle, [a, c, b]]);
+                }
                 parts.push(match (solid, inside) {
                     (false, _) => Part::Detail,
                     (true, false) => Part::Solid,
@@ -129,6 +145,13 @@ impl Building {
             walls,
             rooms,
             feet: feet(&all, &parts),
+            details: {
+                let all = all.into_iter().zip(&parts);
+                let all = all.filter(|(_, part)| **part == Part::Detail);
+                details.extend(all.map(|(triangle, _)| triangle));
+                details
+            },
+            drawn,
             wet,
         })
     }
@@ -174,6 +197,8 @@ impl Building {
         model.walls = self.walls.len();
         model.rooms = rooms;
         model.feet = self.feet.clone();
+        model.details = self.details.clone();
+        model.drawn = self.drawn.clone();
         model
     }
 
@@ -202,6 +227,9 @@ impl Thing {
         [0, 1, 2].map(|i| self.at[i] + self.scale * (p[i] + w * t[i] + u[i]))
     }
 }
+
+/// Marks a material that is drawn from both sides.
+const TWO_SIDED: u32 = 0x04;
 
 /// Marks a group of a building as an indoor room.
 const INDOOR: u32 = 0x2000;
@@ -746,6 +774,8 @@ mod tests {
             walls: vec![[[0.0; 3]; 3]],
             rooms: vec![None],
             feet: vec![],
+            details: vec![],
+            drawn: vec![],
             sets: vec![set("Set_$DefaultGlobal", 2), set("Set_A", 3)],
             wet: false,
         };

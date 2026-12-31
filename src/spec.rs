@@ -261,6 +261,9 @@ pub struct Object {
 /// fit. Scatters keep off it. Routes lead through its doorways and up its
 /// stairs. Objects and other buildings can stand on its floors. Buildings can't
 /// be scaled. A bridge goes `between` two points on its banks and needs no level.
+/// The ground opens by itself over cellars and at the mouths of caves, in squares
+/// of 8.33 yards on a fixed grid. If one would stick out beyond the building, it
+/// stays shut, and a warning says where the building fits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Building {
@@ -307,6 +310,11 @@ pub struct Building {
     /// Degrees it leans to its right, or to its left if negative.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lean_right: f64,
+    /// Whether its rooms below the ground stay full of earth. Without this, the
+    /// tool opens the ground wherever it keeps players out of them. For ruins
+    /// and wrecks that are half buried.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filled: bool,
 }
 
 /// Fills an area with many models: a forest, bushes, loose rocks. Covers the

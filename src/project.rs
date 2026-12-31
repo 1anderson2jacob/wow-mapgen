@@ -8,7 +8,7 @@ use crate::{
     client::Client,
     dbc,
     grass::Grass,
-    ground::{Ground, REACH, SMALL, SMALL_FLOOR, WALKABLE, tile_at},
+    ground::{Below, Ground, REACH, SMALL, SMALL_FLOOR, WALKABLE, below, tile_at},
     history::{Difference, History, Revision, check_label},
     model::{Model, Placed, Point, Surface},
     refit::{self, Files, Piece},
@@ -70,6 +70,8 @@ pub struct World<'a> {
     pub objects: Vec<Placed<'a>>,
     pub scatters: Vec<Outcome>,
     pub crossings: Vec<Crossing>,
+    /// How far buildings were lifted to clear their floors of the ground, by id.
+    lifts: HashMap<String, f64>,
     pub grass: &'a Grass,
     /// Things that are allowed but probably not intended.
     pub warnings: Vec<String>,
@@ -360,6 +362,7 @@ impl Project {
         let mut ground = Ground::new(spec);
         let mut objects = vec![];
         let mut crossings = vec![];
+        let mut lifts = HashMap::new();
         // How far above the ground each is meant to have its origin, if on it.
         let mut usual = vec![];
         // Buildings that the game won't show, by the one they are in.
@@ -449,7 +452,7 @@ impl Project {
                     let set = sets[id];
                     let height = self.heights.get(&b.model).map_or(0.0, |u| u.height);
                     usual.push(grounded.then_some(height));
-                    objects.push(Placed {
+                    let mut placed = Placed {
                         id: id.to_string(),
                         unique: number(id),
                         path: &b.model,
@@ -460,7 +463,16 @@ impl Project {
                         scale: 1.0,
                         building: Some(set as u16),
                         room: None,
-                    });
+                    };
+                    if grounded && !b.filled {
+                        placed.at[2] -= b.raise;
+                        let lift = ground.clear_floors(&placed);
+                        placed.at[2] += lift + b.raise;
+                        if lift > 0.0 {
+                            lifts.insert(id.to_string(), lift);
+                        }
+                    }
+                    objects.push(placed);
                     continue;
                 }
                 _ => continue,
@@ -531,6 +543,16 @@ impl Project {
             ));
         }
         warnings.extend(ground.settle(&objects, &usual));
+        for o in objects.iter().filter(|o| o.building.is_none()) {
+            let on = spec.features.get(&o.id).and_then(Feature::on);
+            if on.is_none() && ground.is_open(o.at[0], o.at[1]) {
+                warnings.push(format!(
+                    "{} stands where the ground is open for a way into a building, so it hangs in \
+                     the air; give it on and height, or another place",
+                    o.id
+                ));
+            }
+        }
         let mut scatters = vec![];
         let by_hand = objects.len();
         let mut things = Things {
@@ -585,6 +607,7 @@ impl Project {
             objects,
             scatters,
             crossings,
+            lifts,
             grass: &self.grass,
             warnings,
         })
@@ -868,6 +891,11 @@ impl Project {
                 .collect();
             about += &format!("; furniture sets: {}", sets.join(", "));
         }
+        let model = b.furnish(0, &HashMap::new());
+        let height = usual.map_or(0.0, |u| u.height);
+        if let Some(below) = below(&model, -height) {
+            about += &describe_rooms(&below, height);
+        }
         if b.wet {
             about += "; has water or another liquid in it, which routes don't know of";
         }
@@ -890,6 +918,42 @@ impl Project {
         }
         Ok(())
     }
+}
+
+/// What the ground has to be like for a building with rooms below it. `usual` is
+/// how high above the ground its origin will be.
+fn describe_rooms(below: &Below, usual: f64) -> String {
+    let Some((mouths, top)) = &below.cave else {
+        return format!(
+            "; has rooms down to {:.1} yd below the ground, which opens for them where the holes fit: \
+             most likely with facing 0, 90, 180 or 270",
+            -(below.lowest + usual)
+        );
+    };
+    let mut out = "; a cave, which has to be covered by a hill".to_string();
+    let side = |v: f64, plus: &str, minus: &str| {
+        let way = if v > 0.0 { plus } else { minus };
+        format!("{:.0} yd to the {way}", v.abs())
+    };
+    for (i, mouth) in mouths.iter().take(3).enumerate() {
+        let [front, left, up] = mouth.at;
+        let opens = ["front", "back", "left", "right"][mouth.side];
+        out += &format!(
+            ". {} mouth is {} and {} of the origin and opens to the {opens}. The ground there has to \
+             be {:.1} yd {} than at the origin, and the hill can start {:.0} yd behind it",
+            if i == 0 { "Its" } else { "Another" },
+            side(front, "front", "back"),
+            side(left, "left", "right"),
+            (up + usual).abs(),
+            if up + usual < 0.0 { "lower" } else { "higher" },
+            mouth.roof
+        );
+    }
+    out + &format!(
+        ". Its ceilings reach up to {:.1} yd {} the ground at the origin",
+        (top + usual).abs(),
+        if top + usual < 0.0 { "below" } else { "above" }
+    )
 }
 
 /// A copy of a building with what was put in its indoor rooms.
@@ -1319,6 +1383,16 @@ impl World<'_> {
             };
             if sum.missed >= SMALL_FLOOR {
                 out += &format!(", but not {:.0} sq yd under its roof", sum.missed);
+            }
+            if let Some(lift) = self.lifts.get(&o.id) {
+                out += &format!(
+                    "; stands {lift:.2} yd higher than usual, so that no ground shows on its floor"
+                );
+            }
+            match self.ground.holes_for(i) {
+                0 => {}
+                1 => out += "; a hole in the ground leads into it",
+                n => out += &format!("; {n} holes in the ground lead into it"),
             }
             out += "\n";
         }

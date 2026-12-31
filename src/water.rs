@@ -10,6 +10,8 @@ use crate::{
     terrain::{along, beyond},
 };
 
+use std::hash::{Hash, Hasher};
+
 /// Squares along one side of a chunk.
 pub const SIDE: usize = 8;
 /// Corners along one side of a tile.
@@ -18,6 +20,7 @@ const CORNERS: usize = SQUARES + 1;
 const OPEN: f64 = 0.25;
 
 /// One water feature.
+#[derive(Clone)]
 pub struct Source {
     pub id: String,
     pub liquid: Liquid,
@@ -124,6 +127,35 @@ impl Lakes {
         lakes.find_open_edges(meshes);
         lakes.measure(meshes);
         lakes
+    }
+
+    /// The water of some tiles, given by their numbers.
+    pub fn part(&self, tiles: &[usize]) -> Self {
+        if self.squares.is_empty() {
+            return Self::default();
+        }
+        fn of<T: Clone>(all: &[T], tiles: &[usize], size: usize) -> Vec<T> {
+            let parts = tiles.iter().map(|t| &all[t * size..(t + 1) * size]);
+            parts.flatten().cloned().collect()
+        }
+        Self {
+            tiles: tiles.iter().map(|t| self.tiles[*t]).collect(),
+            sources: self.sources.clone(),
+            squares: of(&self.squares, tiles, SQUARES * SQUARES),
+            levels: of(&self.levels, tiles, CORNERS * CORNERS),
+            warnings: vec![],
+        }
+    }
+
+    /// Adds all that decides where water is.
+    pub fn hash_into(&self, hash: &mut impl Hasher) {
+        self.squares.hash(hash);
+        for level in &self.levels {
+            level.to_bits().hash(hash);
+        }
+        for source in &self.sources {
+            (source.liquid == Liquid::Lava).hash(hash);
+        }
     }
 
     /// A chunk can hold two liquids, but the server only reads the first, so

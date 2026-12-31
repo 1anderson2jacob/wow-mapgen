@@ -79,7 +79,8 @@
       "at": [-330.0, 420.0],
       "facing": 60.0,
       "lean_front": 8.0,
-      "lean_right": 20.0
+      "lean_right": 20.0,
+      "filled": true
     },
     "building-11": {
       "kind": "building",

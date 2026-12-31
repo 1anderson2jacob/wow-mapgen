@@ -2,19 +2,23 @@
 //! player can walk on them.
 
 mod floors;
+mod holes;
+mod sight;
 mod walk;
 
 pub use floors::State;
+pub use holes::{Below, below};
 pub use walk::{Barrier, Floor, REACH, Region};
 
 use crate::{
     feet::Foot,
     model::Placed,
-    spec::{Liquid, MapSpec, TILE, Tile},
+    spec::{Feature, Liquid, MapSpec, TILE, Tile},
     terrain::Terrain,
     water::{Lakes, Source},
 };
 use floors::Floors;
+use holes::Earth;
 use std::{
     collections::{HashMap, HashSet},
     thread,
@@ -45,6 +49,16 @@ const CLEARANCE: f64 = 0.75;
 
 /// How far the ground may be off before a building doesn't fit on it, in yards.
 const MISFIT: f64 = 0.5;
+/// Yards that the floors of rooms should be above the ground at least, and how far
+/// a building is lifted for that.
+const CLEAR: f64 = 0.1;
+const MOST_LIFT: f64 = 0.3;
+/// A floor this little above the ground still shows it, in yards.
+const SUNK: f64 = 0.02;
+/// Square yards of level floor that are worth lifting a building, and how much of
+/// it may stay below.
+const HALL: f64 = 10.0;
+const SPECK: f64 = 1.0;
 /// Feet of walls this far above the ground that a building was made for need
 /// ground of their own, in yards.
 const RAISED: f64 = 1.0;
@@ -84,6 +98,7 @@ pub fn tile_at(x: f64, y: f64) -> Option<Tile> {
 }
 
 /// Heights at the corners and centres of every square of one tile.
+#[derive(Clone)]
 pub struct Mesh {
     corners: Vec<f64>,
     centres: Vec<f64>,
@@ -99,6 +114,7 @@ enum Cell {
     Lava,
 }
 
+#[derive(Default)]
 pub struct Ground {
     tiles: Vec<Tile>,
     meshes: Vec<Mesh>,
@@ -114,6 +130,14 @@ pub struct Ground {
     buildings_at: HashMap<usize, usize>,
     /// Squares with a building's floor near the ground, numbered like the cells.
     floored: HashSet<usize>,
+    /// Squares of the ground that are left out, numbered like the cells.
+    /// With the index of the building that each is for.
+    holes: HashMap<usize, usize>,
+    /// Ids of buildings whose rooms stay full of earth.
+    filled: HashSet<String>,
+    /// Indices of the buildings that are caves: made to be covered by a hill.
+    caves: HashSet<usize>,
+    earth: Earth,
 }
 
 /// Where a building meets the ground.
@@ -139,25 +163,26 @@ impl Ground {
     pub fn new(spec: &MapSpec) -> Self {
         let terrain = Terrain::new(spec);
         let meshes: Vec<Mesh> = spec.tiles.iter().map(|&t| Mesh::new(&terrain, t)).collect();
+        let filled = spec.features.iter().filter(|(_, f)| match f {
+            Feature::Building(b) => b.filled,
+            _ => false,
+        });
         Self {
             tiles: spec.tiles.clone(),
             water: Lakes::new(spec, &meshes),
             meshes,
-            cells: vec![],
-            floors: Floors::default(),
-            regions_at: vec![],
-            regions: vec![],
-            blockers: HashMap::new(),
-            buildings_at: HashMap::new(),
-            floored: HashSet::new(),
+            filled: filled.map(|(id, _)| id.clone()).collect(),
+            ..Self::default()
         }
     }
 
     /// Works out where the buildings among the objects meet the ground, so that
-    /// `building_near` knows them. `usual` has the height above the ground at
+    /// `building_near` knows them, and opens the ground where it keeps players out
+    /// of their rooms. `usual` has the height above the ground at
     /// which each was meant to stand, or None if it stands on another building.
     /// Returns warnings where one doesn't fit.
     pub fn settle(&mut self, objects: &[Placed], usual: &[Option<f64>]) -> Vec<String> {
+        let mut warnings = self.dig(objects, usual);
         let this = &*self;
         let buildings: Vec<_> = objects
             .iter()
@@ -184,8 +209,54 @@ impl Ground {
             self.buildings_at.extend(cells);
             self.floored.extend(&site.floored);
         }
-        let warnings = sites.into_iter().flat_map(|s| s.warnings);
-        warnings.collect()
+        for site in sites {
+            let these = site.warnings.into_iter();
+            warnings.extend(these.map(|text| (site.object, text)));
+        }
+        warnings.sort_by_key(|(object, _)| *object);
+        warnings.into_iter().map(|(_, text)| text).collect()
+    }
+
+    /// How much higher a building has to be so that no ground shows on a level floor
+    /// of its rooms. Players who stand on such ground are outdoors to the client,
+    /// which then stops drawing the building around them. 0 if a small lift isn't
+    /// enough.
+    pub fn clear_floors(&self, object: &Placed) -> f64 {
+        const COLUMN: f64 = floors::COLUMN * floors::COLUMN;
+        // Most have no level floor near the ground, which is quick to see.
+        let is_near = |t: &[[f64; 3]; 3]| {
+            let middle = [0, 1, 2].map(|i| (t[0][i] + t[1][i] + t[2][i]) / 3.0);
+            let is_level = t.iter().all(|p| (p[2] - middle[2]).abs() < 0.05);
+            let near = |p: &[f64; 3]| {
+                let ground = self.height(p[0], p[1]);
+                ground.is_some_and(|ground| (-MISFIT..CLEAR).contains(&(p[2] - ground)))
+            };
+            is_level && t.iter().chain([&middle]).any(near)
+        };
+        if !object.solid().any(|t| is_near(&t)) {
+            return 0.0;
+        }
+        // By height, in steps of 5 hundredths of a yard.
+        let mut levels: HashMap<i64, Vec<f64>> = HashMap::new();
+        for (z, gap) in floors::level_floors(self, object) {
+            if (-MISFIT..CLEAR).contains(&gap) {
+                let level = (z * 20.0).round() as i64;
+                levels.entry(level).or_default().push(gap);
+            }
+        }
+        let mut lift: f64 = 0.0;
+        for mut gaps in levels.into_values() {
+            if gaps.len() as f64 * COLUMN < HALL {
+                continue;
+            }
+            // The lowest spot, but not for the sake of a few columns.
+            gaps.sort_by(f64::total_cmp);
+            let lowest = gaps[(SPECK / COLUMN) as usize];
+            if lowest < SUNK {
+                lift = lift.max(CLEAR - lowest);
+            }
+        }
+        if lift > MOST_LIFT { 0.0 } else { lift }
     }
 
     /// The building with a part above the ground within some yards of a point.
@@ -208,10 +279,11 @@ impl Ground {
 
     /// Whether a point is in a square with a building's floor near the ground: up
     /// to `GRASS` above it, or so little below it that nobody is warned. No grass
-    /// grows there, because it would show inside.
+    /// grows there, because it would show inside, nor in a hole.
     pub fn is_floored(&self, x: f64, y: f64) -> bool {
-        self.cell_at(x, y)
-            .is_some_and(|cell| self.floored.contains(&square_of(cell)))
+        self.cell_at(x, y).is_some_and(|cell| {
+            self.floored.contains(&square_of(cell)) || self.holes.contains_key(&Self::hole_of(cell))
+        })
     }
 
     /// `plane` is the height of the ground that the building was made for, or
@@ -294,7 +366,6 @@ impl Ground {
         let mut floored = HashSet::new();
         // Where the ground comes through a floor that should be above it.
         let mut through: Vec<(f64, usize)> = vec![];
-        let (mut deepest, mut deep) = (0.0f64, 0);
         for all in surfaces.chunk_by(|a, b| a.cell == b.cell) {
             let cell = all[0].cell;
             let ground = self.height_of(cell);
@@ -303,6 +374,9 @@ impl Ground {
                 floored.insert(square_of(cell));
             }
             let Some(plane) = plane else { continue };
+            if self.holes.contains_key(&Self::hole_of(cell)) {
+                continue;
+            }
             for (i, s) in all.iter().enumerate().filter(|(_, s)| s.floor) {
                 let room = all[i + 1..].iter().find(|o| o.z > s.z + 0.1);
                 // A floor has room to stand under a ceiling. Without that check,
@@ -310,14 +384,15 @@ impl Ground {
                 if room.is_none_or(|o| o.z < s.z + HEAD) {
                     continue;
                 }
-                if s.z > plane - MISFIT && ground > s.z + MISFIT && !is_hill(cell) {
+                // A room that is wholly below the ground isn't in its way.
+                let buried = room.is_some_and(|o| o.z < ground);
+                if s.z > plane - MISFIT && ground > s.z + MISFIT && !buried && !is_hill(cell) {
                     through.push((ground - s.z, cell));
-                } else if s.z < plane - CELLAR && s.z < ground - HEAD {
-                    deepest = deepest.max(ground - s.z);
-                    deep += 1;
                 }
             }
         }
+        // A cave needs a hill, so what is said of it is in `dig`.
+        let plane = plane.filter(|_| !self.caves.contains(&index));
         let Some(plane) = plane else {
             return Site {
                 object: index,
@@ -405,12 +480,6 @@ impl Ground {
                 edge.floor()
             ));
         }
-        if f64::from(deep) * CELL * CELL > 10.0 {
-            warnings.push(format!(
-                "{id} has rooms up to {deepest:.0} yd below the ground, which players can't get \
-                 into: holes in the ground aren't supported yet"
-            ));
-        }
         Site {
             object: index,
             outline,
@@ -423,6 +492,7 @@ impl Ground {
     /// regions. Until then, only heights, slopes and water are known, which is what
     /// placing the objects takes.
     pub fn finish(&mut self, objects: &[Placed]) {
+        self.blockers.clear();
         let any_lava = self.water.sources.iter().any(|s| s.liquid == Liquid::Lava);
         self.cells = (0..self.tiles.len() * SIDE * SIDE)
             .map(|i| {
@@ -683,6 +753,18 @@ impl Ground {
 }
 
 impl Mesh {
+    fn heights(&self) -> impl Iterator<Item = f64> {
+        self.corners.iter().chain(&self.centres).copied()
+    }
+
+    /// Ground at one height.
+    fn level(z: f64) -> Self {
+        Self {
+            corners: vec![z; (SQUARES + 1) * (SQUARES + 1)],
+            centres: vec![z; SQUARES * SQUARES],
+        }
+    }
+
     /// Height at a corner of a square, counted from the tile's north-west one.
     pub fn corner(&self, row: usize, col: usize) -> f64 {
         self.corners[row * (SQUARES + 1) + col]
@@ -774,6 +856,7 @@ pub fn distance_to_shape(shape: &[[f64; 3]], p: [f64; 2]) -> f64 {
 mod tests {
     use super::*;
     use crate::model::Model;
+    use holes::HOLE;
     use serde_json::json;
     use walk::Route;
 
@@ -1259,14 +1342,232 @@ mod tests {
         assert_eq!(g.building_near(-266.0, 266.0, 0.0), Some(0));
     }
 
-    #[test]
-    fn a_cellar_is_reported_but_a_foundation_is_not() {
-        for cellar in [false, true] {
-            let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
-            let model = house(cellar);
-            let said = g.settle(&[build(&model, &g, 0.0)], &[Some(0.0)]);
-            assert_eq!(said.len(), usize::from(cellar), "{said:?}");
-            assert!(said.iter().all(|s| s.contains("rooms up to 6 yd below")));
+    /// A square house with a cellar, and stairs along x that lead down into it
+    /// through its floor. `half` is half its width.
+    fn with_cellar(half: f64) -> Model {
+        let wall = |a: [f64; 2], b: [f64; 2]| upright(a, b, [-7.0, 5.0]);
+        let below = |a: [f64; 2], b: [f64; 2]| {
+            let mut ceiling = plate(a, b, -0.4);
+            ceiling.iter_mut().for_each(|t| t.swap(1, 2));
+            ceiling
+        };
+        let mut parts = vec![
+            // The floor, with an opening from -4 to 4 and 2.4 yards wide.
+            plate([-half, -half], [half, -1.2], 0.3),
+            plate([-half, 1.2], [half, half], 0.3),
+            plate([-half, -1.2], [-4.0, 1.2], 0.3),
+            plate([4.0, -1.2], [half, 1.2], 0.3),
+            plate([-half, -half], [half, half], 5.0),
+            plate([-half, -half], [half, half], -6.0),
+            // The ceiling of the cellar, with the same opening.
+            below([-half, -half], [half, -1.2]),
+            below([-half, 1.2], [half, half]),
+            below([-half, -1.2], [-4.0, 1.2]),
+            below([4.0, -1.2], [half, 1.2]),
+            // Trim around the opening, between floor and ceiling.
+            upright([-4.0, -1.2], [4.0, -1.2], [-0.4, 0.3]),
+            upright([-4.0, 1.2], [4.0, 1.2], [-0.4, 0.3]),
+            upright([-4.0, -1.2], [-4.0, 1.2], [-0.4, 0.3]),
+            upright([4.0, -1.2], [4.0, 1.2], [-0.4, 0.3]),
+            wall([-half, -half], [-half, half]),
+            wall([-half, -half], [half, -half]),
+            wall([-half, half], [half, half]),
+            wall([half, -half], [half, -2.0]),
+            wall([half, 2.0], [half, half]),
+            // Below the door.
+            upright([half, -2.0], [half, 2.0], [-7.0, 0.3]),
+        ];
+        for i in 0..14 {
+            let (x, z) = (-4.0 + f64::from(i) * 8.0 / 14.0, 0.3 - f64::from(i) * 0.45);
+            parts.push(plate([x, -1.2], [x + 8.0 / 14.0, 1.2], z));
         }
+        drawn(Model::new(
+            [[-half, -half, -7.0], [half, half, 5.0]],
+            parts.concat(),
+        ))
+    }
+
+    /// Draws the solid parts from both sides, but ceilings only from below.
+    fn drawn(mut model: Model) -> Model {
+        let is_ceiling = |[a, b, c]: &[[f64; 3]; 3]| {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0.0
+        };
+        let all = model.solid.iter().map(|t| (*t, !is_ceiling(t)));
+        model.drawn = all.collect();
+        model
+    }
+
+    fn cellar_route(g: &Ground, at: [f64; 2]) -> Route {
+        let down = g.spot(at[0] + 3.0, at[1] + 4.0, Some(-6.0)).unwrap();
+        let outside = g.spot(at[0] + 30.0, at[1], None).unwrap();
+        g.route(outside, down, true).unwrap()
+    }
+
+    #[test]
+    fn the_ground_opens_over_a_cellar() {
+        // Wide enough that no hole sticks out, wherever it stands.
+        let model = with_cellar(14.0);
+        for off in [0.0, 1.7, 5.0] {
+            let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+            let mut all = [build(&model, &g, 0.0)];
+            (all[0].facing, all[0].at) = (0.0, [-266.0 - off, 266.0 + off, 0.0]);
+            let at = [all[0].at[0], all[0].at[1]];
+            assert_eq!(g.settle(&all, &[Some(0.0)]), [""; 0], "{off}");
+            g.finish(&all);
+            assert!(g.holes_for(0) > 0);
+            // The way leads down there, and the header of the chunk has the hole.
+            let route = cellar_route(&g, at);
+            assert!(route.blocked.is_empty() && route.yards > 35.0, "{off}");
+            let count: u32 = (0..256).map(|i| g.holes([31, 32], i).count_ones()).sum();
+            assert_eq!(count as usize, g.holes_for(0));
+            let [south, east] = [-at[0], TILE - at[1]];
+            let (row, col) = ((south / HOLE) as usize, (east / HOLE) as usize);
+            let bits = g.holes([31, 32], row / 4 * 16 + col / 4);
+            assert_eq!(bits >> (row % 4 * 4 + col % 4) & 1, 1);
+            assert!(g.is_open(at[0], at[1]) && g.is_floored(at[0], at[1]));
+            assert!(!g.is_open(at[0] + 30.0, at[1]));
+        }
+        // It can stay full of earth, and other houses need no hole.
+        for (model, filled) in [
+            (&model, true),
+            (&house(true), false),
+            (&house(false), false),
+        ] {
+            let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+            let all = [build(model, &g, 0.0)];
+            if filled {
+                g.filled.insert(all[0].id.clone());
+            }
+            assert_eq!(g.settle(&all, &[Some(0.0)]), [""; 0]);
+            assert_eq!(g.holes_for(0), 0);
+        }
+    }
+
+    #[test]
+    fn a_hole_that_sticks_out_stays_shut_and_the_advice_fits() {
+        let model = with_cellar(5.5);
+        for facing in [0.0, 30.0] {
+            let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+            let mut all = [build(&model, &g, 0.0)];
+            all[0].facing = facing;
+            let said = g.settle(&all, &[Some(0.0)]);
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert!(said[0].contains("stays shut") && g.holes_for(0) == 0);
+            g.finish(&all);
+            assert!(!cellar_route(&g, [-266.0, 266.0]).blocked.is_empty());
+
+            let (_, advice) = said[0]
+                .split_once("With at ")
+                .expect("it says where it fits");
+            let numbers: Vec<f64> = advice
+                .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            let at = [numbers[0], numbers[1]];
+            assert!(flat_distance(at, [-266.0, 266.0]) < 0.8 * HOLE);
+            let mut g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+            all[0].at = [at[0], at[1], 0.0];
+            all[0].facing = numbers.get(2).copied().unwrap_or(facing);
+            assert_eq!(g.settle(&all, &[Some(0.0)]), [""; 0]);
+            g.finish(&all);
+            assert!(cellar_route(&g, at).blocked.is_empty());
+        }
+    }
+
+    /// A tunnel 40 yards long along x, open to the north. Its ceiling can only be
+    /// seen from inside, but its mouth has a roof, rock and wide ground around it.
+    fn tunnel() -> Model {
+        let mut ceiling = plate([-20.0, -4.0], [13.0, 4.0], 6.0);
+        ceiling.iter_mut().for_each(|t| t.swap(1, 2));
+        let parts = [
+            plate([-20.0, -4.0], [20.0, 4.0], 0.0),
+            plate([20.0, -14.0], [30.0, 14.0], 0.0),
+            ceiling,
+            plate([13.0, -4.0], [20.0, 4.0], 7.0),
+            upright([13.0, -4.0], [13.0, 4.0], [6.0, 7.0]),
+            // Rock on both sides.
+            plate([-20.0, -14.0], [20.0, -4.0], 7.0),
+            plate([-20.0, 4.0], [20.0, 14.0], 7.0),
+            upright([20.0, -14.0], [20.0, -4.0], [0.0, 7.0]),
+            upright([20.0, 4.0], [20.0, 14.0], [0.0, 7.0]),
+            upright([-20.0, -14.0], [20.0, -14.0], [0.0, 7.0]),
+            upright([-20.0, 14.0], [20.0, 14.0], [0.0, 7.0]),
+            upright([-20.0, -4.0], [20.0, -4.0], [0.0, 7.0]),
+            upright([-20.0, 4.0], [20.0, 4.0], [0.0, 7.0]),
+            upright([-20.0, -4.0], [-20.0, 4.0], [0.0, 7.0]),
+        ];
+        drawn(Model::new(
+            [[-20.0, -14.0, 0.0], [30.0, 14.0, 9.0]],
+            parts.concat(),
+        ))
+    }
+
+    #[test]
+    fn a_building_is_lifted_off_the_ground_on_its_floor() {
+        let hall = |z: f64| {
+            let roof = plate([-6.0, -6.0], [6.0, 6.0], 5.0);
+            building(vec![plate([-6.0, -6.0], [6.0, 6.0], z), roof])
+        };
+        let g = Ground::new(&spec(json!([[31, 32]]), json!([])));
+        let lift = |model: &Model| g.clear_floors(&build(model, &g, 0.0));
+        // Just below the ground, high enough, and too deep for a small lift.
+        assert!((lift(&hall(-0.16)) - 0.26).abs() < 0.01);
+        assert!((lift(&hall(0.0)) - 0.1).abs() < 0.01);
+        assert_eq!(lift(&hall(0.05)), 0.0);
+        assert_eq!(lift(&hall(-0.4)), 0.0);
+        // A ramp only passes the height of the ground, and a landing is small.
+        let roof = plate([-6.0, -6.0], [6.0, 6.0], 5.0);
+        let slope = ramp([-6.0, -6.0], [6.0, 6.0], [-2.0, 2.0]);
+        assert_eq!(lift(&building(vec![slope, roof.clone()])), 0.0);
+        let landing = plate([-1.0, -1.0], [1.0, 1.0], -0.1);
+        assert_eq!(lift(&building(vec![landing, roof])), 0.0);
+    }
+
+    #[test]
+    fn a_cave_says_what_hill_it_needs() {
+        let model = tunnel();
+        let about = below(&model, 0.0).unwrap();
+        let (mouths, top) = about.cave.unwrap();
+        assert!((top - 6.0).abs() < 0.01 && mouths[0].width > 20.0, "{top}");
+        assert!(mouths[0].at[0] > 10.0 && mouths[0].at[2].abs() < 0.01);
+        assert!(below(&house(false), 0.0).is_none());
+
+        let place = |features| {
+            let mut g = Ground::new(&spec(json!([[31, 32]]), features));
+            let mut all = [build(&model, &g, 0.0)];
+            (all[0].facing, all[0].at) = (0.0, [-266.0, 262.88, 0.0]);
+            let said = g.settle(&all, &[Some(0.0)]);
+            g.finish(&all);
+            (g, said)
+        };
+        // On level ground, players would see into it from above.
+        let (_, said) = place(json!([]));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("sticks out of the ground by up to 6.0 yd"));
+        // In a plain that is too high, its mouth is buried.
+        let (_, said) = place(
+            json!([{"kind": "level", "points": [[-266, 266, 12]], "width": 200,
+            "edge": 5}]),
+        );
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("is 12.0 yd below the ground"));
+        // In a hill that is too low, the end of its rock stands in the air.
+        let (_, said) = place(
+            json!([{"kind": "level", "points": [[-305, 266, 6.4]], "width": 105,
+            "edge": 1}]),
+        );
+        let rim = said.iter().find(|s| s.contains("rock ends in the air"));
+        assert!(
+            rim.is_some_and(|s| s.contains("has to be at 7.0 or higher")),
+            "{said:?}"
+        );
+        // In a hill that starts behind the mouth, players walk in.
+        let hill = json!([{"kind": "level", "points": [[-305, 266, 8]], "width": 105, "edge": 1}]);
+        let (g, said) = place(hill);
+        assert_eq!(said, [""; 0]);
+        assert!(g.holes_for(0) > 0);
+        let inside = g.spot(-280.0, 266.0, Some(0.0)).unwrap();
+        let outside = g.spot(-200.0, 266.0, None).unwrap();
+        assert!(g.route(outside, inside, true).unwrap().blocked.is_empty());
     }
 }

@@ -18,6 +18,11 @@ pub struct Model {
     pub walls: usize,
     /// For a building, the number of the indoor room that each of those is in.
     pub rooms: Vec<Option<u32>>,
+    /// For a building, what hides things without being in anybody's way, such as
+    /// cloth and leaves.
+    pub details: Vec<[Point; 3]>,
+    /// For a building, all that is drawn, and whether from both sides.
+    pub drawn: Vec<([Point; 3], bool)>,
     /// For a building, the walls that are open at the bottom.
     pub feet: Vec<Foot>,
     /// Lowest and highest corner, front and left, of the solid parts from the
@@ -58,6 +63,8 @@ impl Model {
             solid,
             walls: 0,
             rooms: vec![],
+            details: vec![],
+            drawn: vec![],
             feet: vec![],
             foot,
             depth,

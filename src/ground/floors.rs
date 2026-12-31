@@ -5,16 +5,17 @@
 //! number of floors above each other, the ground among them. This is how
 //! AzerothCore's pathing tool sees the world too, only with other limits.
 
-use super::{CELL, Ground, HEAD, SIDE, SWIM, TILE, WALKABLE, flat_distance, tile_at};
+use super::{CELL, Ground, HEAD, SIDE, SWIM, TILE, WALKABLE, flat_distance, holes::Earth, tile_at};
 use crate::{model::Placed, spec::Liquid};
 use std::{
+    collections::HashMap,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
 };
 
 /// Columns along one side of a cell.
-const PARTS: usize = 4;
-const COLUMNS: usize = PARTS * PARTS;
+pub const PARTS: usize = 4;
+pub const COLUMNS: usize = PARTS * PARTS;
 /// Width of a column, about a quarter of a yard.
 pub const COLUMN: f64 = CELL / PARTS as f64;
 /// The highest step players can walk up, in yards. In the client, they could
@@ -23,6 +24,8 @@ pub const COLUMN: f64 = CELL / PARTS as f64;
 pub const STEP: f64 = 0.9;
 /// Parts of a building closer than this to each other are one piece.
 const JOIN: f64 = 0.05;
+/// Steeper than this, something is a wall, in degrees.
+const UPRIGHT: f64 = 85.0;
 /// Triangles that a thread takes at a time.
 const BATCH: usize = 2000;
 const NONE: u32 = u32::MAX;
@@ -63,6 +66,15 @@ impl Node {
         self.top.is_finite()
     }
 
+    pub fn column(&self) -> usize {
+        self.column as usize
+    }
+
+    /// Whether something this many yards above the feet is below the ceiling.
+    pub fn is_under(&self, above: f64) -> bool {
+        f64::from(self.z) + above < f64::from(self.top)
+    }
+
     /// Whether a player can step from one to the other, if they are side by
     /// side. There is never more than one such floor in a column, because
     /// floors are farther apart than twice a step.
@@ -80,9 +92,71 @@ struct Span {
     part: u8,
     /// Whether players can stand on it.
     floor: bool,
+    /// Whether it faces down, like a ceiling. From above, players see through it.
+    ceiling: bool,
     owner: u32,
     lo: f32,
     hi: f32,
+}
+
+/// The height of the highest triangle of some details in each column that they
+/// touch: leaves, cloth and the like, which aren't solid but hide what is below.
+pub fn details(
+    ground: &Ground,
+    triangles: impl Iterator<Item = [[f64; 3]; 3]>,
+    mut visit: impl FnMut(usize, f64),
+) {
+    for triangle in triangles {
+        cut(&triangle, |[row, col], _, _, hi| {
+            let cell = ground.cell_of([row / PARTS, col / PARTS]);
+            if let Some(columns) = cell.and_then(|c| ground.floors.columns_of(c)) {
+                visit(columns.start + row % PARTS * PARTS + col % PARTS, hi);
+            }
+        });
+    }
+}
+
+/// The level floors of a building's rooms, one for each column: how high it is, and
+/// how far above the ground. Only the one closest to the ground counts. Rooms have
+/// a ceiling, with room to stand.
+pub fn level_floors(ground: &Ground, object: &Placed) -> Vec<(f64, f64)> {
+    let mut columns: HashMap<[usize; 2], Vec<(f64, f64, bool)>> = HashMap::new();
+    for triangle in object.solid() {
+        let heights = triangle.map(|p| p[2]);
+        let least = heights.into_iter().fold(f64::INFINITY, f64::min);
+        let is_level = heights.iter().all(|z| z - least < JOIN);
+        cut(&triangle, |column, [floor, _], lo, hi| {
+            let part = (lo, hi, floor && is_level);
+            columns.entry(column).or_default().push(part);
+        });
+    }
+    let edge = 32.0 * TILE;
+    let closest = |([row, col], mut parts): ([usize; 2], Vec<(f64, f64, bool)>)| {
+        let at = |v: usize| edge - (v as f64 + 0.5) * COLUMN;
+        let ground = ground.height(at(row), at(col))?;
+        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let floors = parts.iter().enumerate().filter_map(|(i, (_, z, floor))| {
+            let next = parts[i + 1..].iter().find(|p| p.1 > z + JOIN)?;
+            (*floor && next.0 - z >= HEAD).then_some((*z, z - ground))
+        });
+        floors.min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+    };
+    columns.into_iter().filter_map(closest).collect()
+}
+
+/// What is only worked out while looking for places to open the ground.
+#[derive(Default)]
+pub struct Look {
+    /// The highest solid thing in each column that is at the ground or below it,
+    /// except for ceilings. Infinitely low if there is nothing.
+    pub under: Vec<f32>,
+    /// Columns with nothing of a building above the ground.
+    pub sky: Vec<bool>,
+    /// The height of the ceiling in columns where nothing covers it, or NaN.
+    pub lids: Vec<f32>,
+    /// Nodes where the floor ends in the open, with nothing below, and on which
+    /// of the four sides: north, south, west or east.
+    pub ledges: Vec<(u32, usize)>,
 }
 
 /// What is next to a column.
@@ -106,6 +180,7 @@ pub struct Floors {
     /// Where the nodes of each column start.
     first: Vec<u32>,
     pub nodes: Vec<Node>,
+    pub look: Option<Look>,
 }
 
 impl Floors {
@@ -194,35 +269,80 @@ impl Floors {
             owners,
             first: vec![],
             nodes: vec![],
+            look: None,
+        };
+        let looks = !matches!(ground.earth, Earth::There);
+        let in_column = |column: usize| {
+            let these = starts[column] as usize..starts[column + 1] as usize;
+            let these = order[these].iter();
+            these.map(|(p, i)| &parts[*p as usize][*i as usize])
         };
         let stacks = floors.each_part(|columns| {
             let (mut nodes, mut counts) = (vec![], vec![]);
+            let (mut under, mut sky, mut lids) = (vec![], vec![], vec![]);
             let mut spans: Vec<&Span> = vec![];
             for column in columns {
                 spans.clear();
-                let these = starts[column] as usize..starts[column + 1] as usize;
-                let these = order[these].iter();
-                spans.extend(these.map(|(p, i)| &parts[*p as usize][*i as usize]));
+                spans.extend(in_column(column));
                 let before = nodes.len();
-                stand(
-                    ground,
-                    floors.middle(ground, column),
-                    column,
-                    &mut spans,
-                    &mut nodes,
-                );
+                let at = floors.middle(ground, column);
+                let is_hole = ground
+                    .holes
+                    .contains_key(&Ground::hole_of(floors.cells[column / COLUMNS] as usize));
+                stand(ground, at, column, is_hole, &mut spans, &mut nodes);
                 counts.push((nodes.len() - before) as u32);
+                if looks {
+                    let height = ground.height(at[0], at[1]).expect("columns lie on tiles");
+                    let reach = (height + STEP) as f32;
+                    let below = spans.iter().filter(|s| !s.ceiling && s.lo <= reach);
+                    under.push(below.map(|s| s.hi).fold(f32::NEG_INFINITY, f32::max));
+                    sky.push(spans.iter().all(|s| s.hi <= reach));
+                    let highest = |ceiling: bool| {
+                        let these = spans.iter().filter(|s| s.ceiling == ceiling);
+                        these.map(|s| s.hi).fold(f32::NEG_INFINITY, f32::max)
+                    };
+                    let (lid, cover) = (highest(true), highest(false));
+                    lids.push(if lid > cover + JOIN as f32 {
+                        lid
+                    } else {
+                        f32::NAN
+                    });
+                }
             }
-            (nodes, counts)
+            (nodes, counts, under, sky, lids)
         });
         floors.first.push(0);
-        for (nodes, counts) in stacks {
+        let mut look = Look::default();
+        for (nodes, counts, under, sky, lids) in stacks {
+            look.under.extend(under);
+            look.sky.extend(sky);
+            look.lids.extend(lids);
             for count in counts {
                 floors
                     .first
                     .push(floors.first[floors.first.len() - 1] + count);
             }
             floors.nodes.extend(nodes);
+        }
+
+        if looks {
+            let ends = floors.each_part(|columns| {
+                let nodes = floors.first[columns.start]..floors.first[columns.end];
+                let end = |n: u32| {
+                    let node = &floors.nodes[n as usize];
+                    let head = node.z + HEAD as f32;
+                    let is_end = |side: &usize| match floors.beside(node.column(), *side) {
+                        Beside::Column(next) => in_column(next).all(|s| s.lo >= head),
+                        Beside::Cell(_) => true,
+                        Beside::Edge => false,
+                    };
+                    let side = (0..4).filter(|_| node.owner != NONE).find(is_end)?;
+                    Some((n, side))
+                };
+                nodes.filter_map(end).collect::<Vec<_>>()
+            });
+            look.ledges = ends.concat();
+            floors.look = Some(look);
         }
 
         // A body needs room on all four sides.
@@ -266,8 +386,33 @@ impl Floors {
         (owner != NONE).then_some(owner as usize)
     }
 
+    /// The columns of a cell, if it is split into any.
+    pub fn columns_of(&self, cell: usize) -> Option<std::ops::Range<usize>> {
+        let slot = *self.slots.get(cell).filter(|s| **s != NONE)? as usize;
+        Some(slot * COLUMNS..(slot + 1) * COLUMNS)
+    }
+
+    /// A building in the cell of a column.
+    pub fn owner_of_column(&self, column: usize) -> Option<usize> {
+        self.owner(self.cells[column / COLUMNS] as usize)
+    }
+
+    /// Whether a column is next to a cell without columns.
+    pub fn is_at_rim(&self, column: usize) -> bool {
+        (0..4).any(|side| matches!(self.beside(column, side), Beside::Cell(_)))
+    }
+
+    /// The up to four columns beside one.
+    pub fn columns_beside(&self, column: usize, mut visit: impl FnMut(usize)) {
+        for side in 0..4 {
+            if let Beside::Column(next) = self.beside(column, side) {
+                visit(next);
+            }
+        }
+    }
+
     /// World `[x, y]` of the middle of a column.
-    fn middle(&self, ground: &Ground, column: usize) -> [f64; 2] {
+    pub fn middle(&self, ground: &Ground, column: usize) -> [f64; 2] {
         let [x, y] = ground.position(self.cells[column / COLUMNS] as usize);
         let part = column % COLUMNS;
         let off = |i: usize| (i as f64 + 0.5) * COLUMN - CELL / 2.0;
@@ -504,7 +649,7 @@ fn rasterize(
         let mut out = vec![];
         while let Some((i, start)) = batches.get(next.fetch_add(1, Ordering::Relaxed)) {
             for triangle in objects[*i].solid().skip(*start).take(BATCH) {
-                cut(&triangle, |[row, col], floor, lo, hi| {
+                cut(&triangle, |[row, col], [floor, ceiling], lo, hi| {
                     let Some(cell) = ground.cell_of([row / PARTS, col / PARTS]) else {
                         return;
                     };
@@ -513,6 +658,7 @@ fn rasterize(
                             cell: cell as u32,
                             part: (row % PARTS * PARTS + col % PARTS) as u8,
                             floor,
+                            ceiling,
                             owner: *i as u32,
                             lo: lo as f32,
                             hi: hi as f32,
@@ -531,9 +677,9 @@ fn rasterize(
 }
 
 /// Calls `visit` with every column that a triangle touches, counted south and
-/// east from the corner of the world, whether players can stand on it, and its
-/// lowest and highest point in there.
-fn cut(triangle: &[[f64; 3]; 3], mut visit: impl FnMut([usize; 2], bool, f64, f64)) {
+/// east from the corner of the world, whether players can stand on it, whether it
+/// faces down, and its lowest and highest point in there.
+fn cut(triangle: &[[f64; 3]; 3], mut visit: impl FnMut([usize; 2], [bool; 2], f64, f64)) {
     let [a, b, c] = triangle;
     let (u, v) = (
         [0, 1, 2].map(|i| b[i] - a[i]),
@@ -542,6 +688,7 @@ fn cut(triangle: &[[f64; 3]; 3], mut visit: impl FnMut([usize; 2], bool, f64, f6
     let up = u[0] * v[1] - u[1] * v[0];
     let aside = (u[1] * v[2] - u[2] * v[1]).hypot(u[2] * v[0] - u[0] * v[2]);
     let floor = up > 0.0 && aside.atan2(up).to_degrees() < WALKABLE;
+    let ceiling = up < 0.0 && aside.atan2(-up).to_degrees() < UPRIGHT;
     let edge = 32.0 * TILE;
     let shape = triangle.map(|p| [(edge - p[0]) / COLUMN, (edge - p[1]) / COLUMN, p[2]]);
     let range = |shape: &[[f64; 3]], axis: usize| {
@@ -564,7 +711,7 @@ fn cut(triangle: &[[f64; 3]; 3], mut visit: impl FnMut([usize; 2], bool, f64, f6
             keep(&strip, 1, c as f64 + 1.0, -1.0, &mut piece);
             if !piece.is_empty() {
                 let (lo, hi) = range(&piece, 2);
-                visit([r, c], floor, lo, hi);
+                visit([r, c], [floor, ceiling], lo, hi);
             }
         }
     }
@@ -586,13 +733,22 @@ fn keep(shape: &[[f64; 3]], axis: usize, at: f64, side: f64, out: &mut Vec<[f64;
     }
 }
 
-/// Finds the places to stand in one column.
-fn stand(ground: &Ground, at: [f64; 2], column: usize, spans: &mut [&Span], out: &mut Vec<Node>) {
+/// Finds the places to stand in one column. `is_hole` says that the ground is left
+/// out there.
+fn stand(
+    ground: &Ground,
+    at: [f64; 2],
+    column: usize,
+    is_hole: bool,
+    spans: &mut [&Span],
+    out: &mut Vec<Node>,
+) {
     let [x, y] = at;
     let height = ground.height(x, y).expect("columns lie on tiles") as f32;
     let earth = Span {
         cell: 0,
         part: 0,
+        ceiling: false,
         floor: ground.slope(x, y).is_some_and(|s| s.0 < WALKABLE),
         owner: NONE,
         lo: height,
@@ -611,10 +767,15 @@ fn stand(ground: &Ground, at: [f64; 2], column: usize, spans: &mut [&Span], out:
     let mut blocks: Vec<Block> = Vec::with_capacity(8);
     let below = spans.partition_point(|s| s.lo <= height);
     let (under, over) = spans.split_at(below);
+    let is_gone = match &ground.earth {
+        Earth::There => is_hole,
+        Earth::Nowhere => true,
+        Earth::OutOfRooms(filled) => cuts_a_room(height, under, over, filled),
+    };
     for span in under
         .iter()
         .copied()
-        .chain([&earth])
+        .chain((!is_gone).then_some(&earth))
         .chain(over.iter().copied())
     {
         let floor = if span.floor {
@@ -675,6 +836,21 @@ fn stand(ground: &Ground, at: [f64; 2], column: usize, spans: &mut [&Span], out:
             out.push(node);
         }
     }
+}
+
+/// Whether the ground runs between a floor and the ceiling above it, with room
+/// to stand. The spans below and above it are sorted by their lowest point.
+fn cuts_a_room(height: f32, under: &[&Span], over: &[&Span], filled: &[bool]) -> bool {
+    let Some(top) = under.iter().max_by(|a, b| a.hi.total_cmp(&b.hi)) else {
+        return false;
+    };
+    let floors = under.iter().filter(|s| s.floor).map(|s| s.hi);
+    let floor = floors.fold(f32::NEG_INFINITY, f32::max);
+    let ceiling = over.first().map_or(f32::INFINITY, |s| s.lo);
+    top.hi < height
+        && top.hi - floor <= STEP as f32
+        && f64::from(ceiling - top.hi) >= HEAD
+        && !filled.get(top.owner as usize).copied().unwrap_or(false)
 }
 
 impl Ground {

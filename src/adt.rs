@@ -155,7 +155,9 @@ pub fn build(
                 (id as u32, grass.effect(t))
             })
             .collect();
-        adt = adt.add_mcnk_chunk(chunk(area, tile, i, spec.area_id, ids, layers, refs));
+        let mut chunk = chunk(area, tile, i, spec.area_id, ids, layers, refs);
+        chunk.header.holes_low_res = ground.holes(tile, i);
+        adt = adt.add_mcnk_chunk(chunk);
     }
     let middle = 32.0 * TILE;
     for o in &here {
