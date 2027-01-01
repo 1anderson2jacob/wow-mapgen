@@ -4,7 +4,12 @@
 //! Positions are world coordinates in yards, as `.gps` shows them in game:
 //! x grows north, y grows west, z is up.
 
-use crate::{building::is_group, model::Turn, scatter};
+use crate::{
+    building::is_group,
+    model::Turn,
+    scatter,
+    terrain::{along, beyond},
+};
 use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexMap;
 use schemars::JsonSchema;
@@ -13,7 +18,7 @@ use serde_json::{
     Map, Value,
     ser::{Formatter, PrettyFormatter},
 };
-use std::{collections::HashSet, fs, io, path::Path, process};
+use std::{borrow::Cow, collections::HashSet, fs, io, path::Path, process};
 
 pub const TILE: f64 = 1600.0 / 3.0;
 pub const CHUNK: f64 = TILE / 16.0;
@@ -60,6 +65,7 @@ pub enum Feature {
     Level(Level),
     Paint(Paint),
     Water(Water),
+    River(River),
     Object(Object),
     Building(Building),
     Scatter(Scatter),
@@ -170,10 +176,9 @@ pub struct Paint {
     pub strength: f64,
 }
 
-/// A lake, river, sea or lava. It fills the ground that is lower than its
-/// surface and leaves the rest dry, so make a hollow first: a hill or ridge
-/// with negative height, or for a river a level with the same points a few
-/// yards lower. Covers the whole map unless `area` or `points` narrow it down;
+/// A lake, sea or lava. For a river, use a river. It fills the ground that is
+/// lower than its surface and leaves the rest dry, so make a hollow first: a hill
+/// or ridge with negative height. Covers the whole map unless `area` or `points` narrow it down;
 /// let those reach into the banks, because water that stops in the open looks
 /// like a wall. Lies on the finished ground, whatever the order, but where two
 /// overlap the later one wins. Scatters keep out of it.
@@ -192,14 +197,59 @@ pub struct Water {
     /// Corners of an area, three or more [x, y] points. Use this or `points`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area: Option<Vec<[f64; 2]>>,
-    /// Course of a river: two or more [x, y, z] points, z being the height of
-    /// the surface. It runs evenly from point to point.
+    /// A course instead of an area: two or more [x, y, z] points, z being the
+    /// height of the surface. Only for water in a bed that is already there; a
+    /// river makes its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<Vec<[f64; 3]>>,
     /// Yards across the course, banks included. Only used with `points`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub width: f64,
 }
+
+/// A river, stream or canal with all that it needs: it digs its bed, raises the
+/// banks where the ground is too low to hold it, and fills it with water. Where it
+/// runs into a lake, a sea or another river, it makes no banks, so it opens into
+/// them. So add lakes and their hollows first, and let the course end well inside
+/// the lake, in its water. Keep the course at the height of the lake's surface
+/// until it is outside of the lake's outline. A level added later that crosses a
+/// river dams it: use a bridge. Scatters keep out of its water. To paint the bed,
+/// add a paint with the same points.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct River {
+    /// Why it is here, for whoever reads the spec later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Its course: two or more [x, y, z] points, z being the height of the
+    /// surface. It runs evenly from point to point and can't go up again on its
+    /// way. More points make softer bends.
+    pub points: Vec<[f64; 3]>,
+    /// Yards of water from side to side.
+    pub width: f64,
+    /// Yards of water in the middle. At most a quarter of the width, so that
+    /// swimmers can climb out. Players swim from 1.5 yards.
+    #[serde(default = "three", skip_serializing_if = "is_three")]
+    pub depth: f64,
+    /// Yards on each side, beyond a strip of 6 at the water, over which the banks
+    /// blend into the ground. Wider where it cuts through hills.
+    #[serde(default = "twenty", skip_serializing_if = "is_twenty")]
+    pub edge: f64,
+    /// Water or lava.
+    #[serde(default, skip_serializing_if = "is_water")]
+    pub liquid: Liquid,
+}
+
+/// Yards beside a river, from the water to the top of its bank. Every square that
+/// touches the water ends within this, so none is wet on the far side of a bank.
+const SHORE: f64 = 6.0;
+/// Yards that the water's outline reaches into the banks, so that it takes in
+/// every square that touches the water.
+const LAP: f64 = 1.0;
+/// Yards that a river may be above other water and still open into it.
+pub const JOIN: f64 = 0.75;
+/// Yards from a river's surface up to the top of its bank.
+const BANK: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -464,6 +514,18 @@ fn two() -> f64 {
 fn is_two(v: &f64) -> bool {
     *v == 2.0
 }
+fn three() -> f64 {
+    3.0
+}
+fn is_three(v: &f64) -> bool {
+    *v == three()
+}
+fn twenty() -> f64 {
+    20.0
+}
+fn is_twenty(v: &f64) -> bool {
+    *v == twenty()
+}
 fn four() -> f64 {
     4.0
 }
@@ -563,6 +625,21 @@ impl MapSpec {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// All water and lava. Lakes and seas come after the rivers, because a river
+    /// that meets one takes its height.
+    pub fn waters(&self) -> Vec<(&str, Cow<'_, Water>)> {
+        let all = || self.features.iter().map(|(id, f)| (id.as_str(), f));
+        let rivers = all().filter_map(|(id, f)| match f {
+            Feature::River(r) => Some((id, Cow::Owned(r.water()))),
+            _ => None,
+        });
+        let others = all().filter_map(|(id, f)| match f {
+            Feature::Water(w) => Some((id, Cow::Borrowed(w))),
+            _ => None,
+        });
+        rivers.chain(others).collect()
     }
 
     /// Adds a feature at the end and returns its permanent id.
@@ -843,6 +920,7 @@ impl Feature {
             Feature::Level(_) => "level",
             Feature::Paint(_) => "paint",
             Feature::Water(_) => "water",
+            Feature::River(_) => "river",
             Feature::Object(_) => "object",
             Feature::Building(_) => "building",
             Feature::Scatter(_) => "scatter",
@@ -931,6 +1009,10 @@ impl Feature {
                 numbers.extend(w.area.iter().flatten().flatten());
                 numbers.extend(w.points.iter().flatten().flatten());
                 w.validate()?;
+            }
+            Feature::River(r) => {
+                numbers.extend(r.points.iter().flatten());
+                r.validate()?;
             }
             Feature::Object(o) => {
                 numbers.extend(o.at);
@@ -1035,7 +1117,89 @@ impl Building {
     }
 }
 
+impl River {
+    /// Yards from the middle of the river to where its banks no longer change the
+    /// ground.
+    pub fn reach(&self) -> f64 {
+        self.width / 2.0 + SHORE + self.edge
+    }
+
+    /// Height of the bed or the bank, `distance` yards from the middle of a river
+    /// with its surface at `z`.
+    pub fn profile(&self, distance: f64, z: f64) -> f64 {
+        let half = self.width / 2.0;
+        if distance < half {
+            z - self.depth * (1.0 - (distance / half).powi(2))
+        } else {
+            z + BANK * ((distance - half) / SHORE).min(1.0)
+        }
+    }
+
+    /// Yards from the middle of the river up to which the ground follows its
+    /// profile.
+    pub fn firm(&self) -> f64 {
+        self.width / 2.0 + SHORE
+    }
+
+    /// Its water, without the ground.
+    fn water(&self) -> Water {
+        Water {
+            note: None,
+            liquid: self.liquid,
+            height: None,
+            area: None,
+            points: Some(self.points.clone()),
+            width: self.width + 2.0 * LAP,
+        }
+    }
+
+    /// Checks everything but the coordinates.
+    fn validate(&self) -> Result<()> {
+        ensure!(self.points.len() >= 2, "a river needs at least 2 points");
+        ensure!(
+            self.liquid != Liquid::Ocean,
+            "an ocean is always at height 0, so a river is of water; let it run into the ocean"
+        );
+        strip(self.width, self.edge)?;
+        ensure!(self.depth >= 1.0, "depth must be at least 1 yard");
+        ensure!(
+            self.width >= 4.0 * self.depth,
+            "a river of {} yards can be at most {} deep, or its sides are too steep to climb out",
+            self.width,
+            self.width / 4.0
+        );
+        let (mut up, mut down) = (false, false);
+        for pair in self.points.windows(2) {
+            up |= pair[1][2] > pair[0][2];
+            down |= pair[1][2] < pair[0][2];
+        }
+        ensure!(
+            !(up && down),
+            "a river can't run down and up again: let the z of its points only fall, or only rise, \
+             from the first to the last"
+        );
+        Ok(())
+    }
+}
+
 impl Water {
+    /// Height of the surface at a point, as if it reached everywhere.
+    pub fn surface(&self, x: f64, y: f64) -> f64 {
+        match &self.points {
+            Some(points) => along(points, x, y).1,
+            None => self.height.unwrap_or(0.0),
+        }
+    }
+
+    /// Yards from a point to its outline, less than 0 within a course and 0 within
+    /// an area.
+    pub fn beyond(&self, x: f64, y: f64) -> f64 {
+        match &self.points {
+            Some(points) => along(points, x, y).0 - self.width / 2.0,
+            None => beyond(&self.area, &None, 0.0, x, y),
+        }
+    }
+
     /// Checks everything but the coordinates.
     fn validate(&self) -> Result<()> {
         ensure!(
@@ -1274,6 +1438,11 @@ mod tests {
             json!({"kind": "water", "points": [[0, 0, 5]], "width": 9}),
             json!({"kind": "water", "points": [[0, 0, 5], [9, 0, 4]], "width": 9, "height": 5}),
             json!({"kind": "water", "points": [[0, 0, 5], [9, 0, 4]]}),
+            json!({"kind": "river", "points": [[0, 0, 5]], "width": 20}),
+            json!({"kind": "river", "points": [[0, 0, 5], [99, 0, 4]], "width": 10}),
+            json!({"kind": "river", "points": [[0, 0, 5], [50, 0, 4], [99, 0, 5]], "width": 20}),
+            json!({"kind": "river", "points": [[0, 0, 0], [99, 0, 0]], "width": 20,
+                "liquid": "ocean"}),
             json!({"kind": "scatter", "models": [], "density": 5}),
             json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 500}),
             json!({"kind": "scatter", "models": [{"model": "world/a.m2"}], "density": 5,

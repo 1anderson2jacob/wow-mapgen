@@ -49,6 +49,8 @@ HEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", 
 MINE = "world/wmo/dungeon/md_goldmine/md_goldmine_1room.wmo"
 CRYPT = "world/wmo/dungeon/md_cryptonerm/md_cryptonerm.wmo"
 ROAD = [[-60, 500], [-120, 260], [-400, -300]]
+# From a spring into the lake, over uneven ground.
+STREAM = [[-180, -60, 20], [-200, -150, 9], [-250, -250, 9]]
 
 # Types of liquid in the files, and how deep players can stand.
 NAMES = {2: "ocean", 5: "water", 7: "lava"}
@@ -174,7 +176,7 @@ def features(rng):
 
 
 def water():
-    """A sea, a river that runs into it, a lake and a pool of lava."""
+    """A sea, a river that runs into it, a lake with a river of the other kind, and a pool of lava."""
     river = [[-600, 480, 24], [-740, 300, 12], [-900, 260, 0]]
 
     def course(raise_by):
@@ -194,6 +196,7 @@ def water():
         {"kind": "water", "points": river, "width": 45},
         {"kind": "water", "height": 9, "area": around(-250, -250, 100)},
         {"kind": "water", "liquid": "lava", "height": 8, "area": around(-750, -250, 60)},
+        {"kind": "river", "points": STREAM, "width": 20},
     ]
 
 
@@ -378,6 +381,23 @@ def compare_water(server, files):
             wrong += ("not walkable: lava" in text) != (kind == 7)
     return (worst < 0.02 and not wrong and min(seen.values()) > 50,
             f"water at {len(points)} points, {seen} by type, off by {worst:.3f} yd at most, {wrong} wrong")
+
+
+def compare_river(server, files):
+    """The river in the files: wet all the way, and dry on both banks outside of the lake."""
+    shallow, leaks, said = math.inf, 0, server.all[0].ok("get_map", map=MAP)
+    for (x, y, z), (x2, y2, z2) in zip(STREAM, STREAM[1:]):
+        length = math.hypot(x2 - x, y2 - y)
+        for i in range(101):
+            a, b, level = (p + i / 100 * (q - p) for p, q in ((x, x2), (y, y2), (z, z2)))
+            shallow = min(shallow, files.depth(a, b)[1])
+            sides = [(a + s * (y2 - y) / length, b - s * (x2 - x) / length) for s in (-15, 15)]
+            # The lake ends 100 yards from its middle, plus part of a square.
+            leaks += sum(files.height(*p) < level or files.depth(*p)[1] > 0 for p in sides
+                         if max(abs(p[0] + 250), abs(p[1] + 250)) > 105)
+    cut = re.findall(r"river-\d+ (?:is cut|ends at|stops in).*", said)
+    return shallow > SWIM and not leaks and not cut, \
+        f"the river is {shallow:.1f} yd deep or more, {leaks} leaks, warnings: {cut}"
 
 
 def compare_textures(server, files):
@@ -1658,7 +1678,7 @@ def main():
         # These only read, so they can run at the same time, on servers of their own.
         with ThreadPoolExecutor() as pool:
             work = [pool.submit(lambda f=f: f(Servers(4, binary, client, root), before))
-                    for f in (compare_heights, compare_water, compare_textures)]
+                    for f in (compare_heights, compare_water, compare_river, compare_textures)]
             work += [pool.submit(f, before, client, binary) for f in (compare_lists, compare_buildings)]
             village = pool.submit(test_buildings, Server(binary, client, root))
             floors = pool.submit(test_floors, Servers(4, binary, client, root), client, binary)

@@ -1,6 +1,6 @@
 # wow-mapgen — Roadmap
 
-Dec 31, 2026 · updated after finishing 2f. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
+Jan 1, 2027 · updated after the first zone, Diamond Hollow. **[impl]** marks what is built. The [README](../README.md) covers how to use it.
 
 ## Overview
 
@@ -31,6 +31,7 @@ An AI agent (Claude, over MCP) generates complete WoW 3.3.5a maps with no human 
 - The tool makes the holes in the ground by itself, from the building's shape, and a building can be marked as filled with earth (the user, 30 Dec 2026). **[impl]**
 - A hole that would stick out beyond the building stays shut, and a warning names the nearest position that fits. The tool doesn't move the building itself (the user, 30 Dec 2026). **[impl]**
 - The agent shapes the hill around a mine or cave. Nothing makes one unasked, but `find_assets` and the warnings say exactly what it has to be like (the user, 30 Dec 2026). **[impl]**
+- What the first zone got wrong is fixed in the tool, one step at a time, with a commit after each: rivers, then open rocks and `find_assets`, then cliffs, then caves. Cliffs, caves and the rerun of the prompt each get a session of their own (the user, 1 Jan 2027).
 - Choices such as the viewer are the user's: ask, don't settle them.
 
 The milestones and their order are Claude's proposal, not decisions the user has made one by one.
@@ -65,6 +66,8 @@ These took testing to find out, so don't assume otherwise without a new test.
 - The byte that darkens water is 1.722 per yard of depth for oceans and 8.971 for lakes and rivers. Fish are where all four corners of a square are at least a yard deep.
 - Stock chunks almost never hold two liquids, and AzerothCore only reads the first.
 
+- A river only leaves out its banks where the other water is at most 0.75 yards lower. A sea covers the whole map, so it also fills every hollow below 0, and a river that passes one still needs its banks there (1 Jan 2027).
+
 **Buildings** (measured on all stock maps)
 
 - A building's rotation counts like a model's, and it leans to its right first, then to its front. This gives the same box for 9,114 of 9,343 upright and 1,817 of 1,839 leaning placements. The rest use files that never match, so they probably changed after they were placed.
@@ -85,6 +88,12 @@ These took testing to find out, so don't assume otherwise without a new test.
 - The fullest stock tile has 63 buildings.
 - Of 1,617 openings between rooms that are about the size of a door, 99% are at least 2 yards wide and half at least 3.8. Only 705 buildings mark such openings, so they are no way to find doors.
 - Indoors, the ground is split into columns of about a quarter of a yard. Twice that is too coarse: one of two farms came out shut. With steps measured from floor to floor, turning a building changes the area that can be reached by 0.2% to 4.4%, on six test buildings at five angles.
+
+**Rocks** (measured on the client's models, 1 Jan 2027)
+
+- Many rocks are open at the back or side, because they are made to stand in a cliff. An edge that only one triangle uses is open, once corners at the same place count as one. A rock shows its open side if such an edge is well above the ground. Of 529 rocks, boulders and cliffs of two yards and up, 138 have open edges higher than a quarter of their height above the origin. This is from the drawn triangles (`.skin`), not the solid ones.
+- `stranglethorncliffrock01` to `03` are open up to 13.6, 16.8 and 12.4 yards above their origin. `elwynncliffrock03` to `05` have the same sizes and the same open edges. `elwynncliffrock01` and `02` are closed.
+- Closed rocks that suit a jungle: `sholazar_rocka` to `rocke`, and the rocks of Un'Goro and the Swamp of Sorrows. The full list is `survey/rocks/rocks.tsv` in the handoff.
 
 **Holes in the ground**
 
@@ -146,6 +155,33 @@ You write something like "a wooded valley with a lake and a small village", and 
 | **2f Underground** **[impl]** | Holes in the ground, for cellars, mines and caves. | A player can walk into a mine and a cellar, and `find_route` gives the same way. |
 
 Our answers for `MapgenHouses` were compared with AzerothCore's pathing data at 5,140 random floors (30 Dec 2026). Both reach 1,490 and neither reaches 3,206. Only we reach 175, of which 145 are narrow strips along walls and edges. Only AzerothCore reaches 269, of which 203 are in the shipwreck: it allows steps of up to 1.6 yards.
+
+### The first zone: Diamond Hollow
+
+The prompt (31 Dec 2026): "Use the wow-mapgen tools to build a new map on 12 tiles: a wooded valley with a lake and a small village. Then, let it transition into a jungle filled with lakes an diamond and mushroom filled deep cavern. Don't change the tool's code and don't ask me for help. Build it, check it, and tell me when it's ready to install."
+
+It was built with no help, and passed every check. In game, the user found it slow to make, with too few kinds of rock, rivers that end before their lakes, and bare cliffs. From the run's log and the built map (1 Jan 2027):
+
+| Phase | Time | Tokens |
+| --- | --- | --- |
+| Looking up models and textures | 1.7 min | 149k |
+| Getting the cave to open | 11.4 min | 100k |
+| Writing and fixing the map | 6.4 min | 70k |
+| Final build and server files | 2.6 min | 18k |
+
+- **Time:** 13 of the 22 minutes went to waiting for commands, mostly scripts that the agent wrote to try hill shapes around the cave. `find_assets` took about one, because it reads the client's files again in each session.
+- **Tokens:** half are the output of commands, a quarter is `find_assets`, and a fifth is what the agent wrote.
+- **Rocks:** all 58 in the jungle are of the three open kinds. Nothing said so, and a search for "stranglethorn rock" finds no others.
+- **Rivers:** each was made of a `level` for its banks, one for its bed, and a `water`. The round end of the banks reached into the lake and filled it up to 2.5 yards above the water, at all four ends. Nothing warned of it.
+- **Bare slopes:** the mountainside over the cavern is an even 46°, and trees stopped at 44°. Of the border, 42% is steeper than 50°, with 0.1 things per 10,000 square yards, against about 30 on level ground. `bare_slopes.py` beside the rock list measures this.
+
+| Step | What it adds | Done when |
+| --- | --- | --- |
+| **3a Rivers** **[impl]** | One `river` makes the bed, the banks and the water, and opens into lakes. A warning if dry ground cuts a river off. | The rivers of Diamond Hollow reach their lakes, and the old ones get the warning. |
+| **3b Rocks and lookups** | `find_assets` says which rocks are open, and a warning says when an open side shows. The instructions ask for several kinds of rock, also from similar zones. Shorter and faster `find_assets`, without leaving anything out. | The jungle rocks of Diamond Hollow get the warning, and stock maps mostly don't. |
+| **3c Cliffs** | An option for steep slopes: open rocks set in with their backs buried, a rougher surface, several rock textures, and bushes on ledges. A warning for large bare slopes. Needs 3b. | The user finds the border and the mountainside good in game. |
+| **3d Caves** | Placing a cave can make its hill too, when asked. Nothing makes one unasked, as decided above. | A cave opens in one step, without trying out shapes. |
+| **The same prompt again** | | Time, tokens and looks are compared with the table above. |
 
 ## Review app (after milestone 2)
 
@@ -220,7 +256,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (**done 30 Dec 2026**, seen in game by the user), 2f underground (**done 31 Dec 2026**, seen in game by the user). What is left is the zone itself.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (**done 30 Dec 2026**, seen in game by the user), 2f underground (**done 31 Dec 2026**, seen in game by the user). The first zone, Diamond Hollow, was built from a prompt on 31 Dec 2026 and installed. What is left is what it got wrong: 3a rivers (**built 1 Jan 2027**, not yet seen in game), 3b to 3d, and the same prompt again.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

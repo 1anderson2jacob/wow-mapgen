@@ -1,11 +1,14 @@
 //! Turns a spec into ground: height, slope and textures at any point.
 
-use crate::spec::{Feature, MapSpec};
+use crate::spec::{Feature, JOIN, MapSpec, Water};
+use std::borrow::Cow;
 
 /// The ground described by a spec, or the part of it relevant to some area.
 pub struct Terrain<'a> {
     spec: &'a MapSpec,
     features: Vec<(&'a str, &'a Feature)>,
+    /// What rivers open into, with the ids.
+    waters: Vec<(&'a str, Cow<'a, Water>)>,
 }
 
 impl<'a> Terrain<'a> {
@@ -14,6 +17,7 @@ impl<'a> Terrain<'a> {
         Self {
             spec,
             features: features.collect(),
+            waters: spec.waters(),
         }
     }
 
@@ -25,6 +29,7 @@ impl<'a> Terrain<'a> {
             Feature::Ridge(r) => along(&r.points, x, y).0 <= r.width / 2.0 + radius,
             Feature::Level(l) => along(&l.points, x, y).0 <= l.width / 2.0 + l.edge + radius,
             Feature::Paint(p) => beyond(&p.area, &p.points, p.width, x, y) <= p.edge + radius,
+            Feature::River(r) => along(&r.points, x, y).0 <= r.reach() + radius,
             Feature::Noise(_) => true,
             Feature::Water(_) | Feature::Object(_) | Feature::Building(_) | Feature::Scatter(_) => {
                 false
@@ -34,13 +39,18 @@ impl<'a> Terrain<'a> {
         Self {
             spec: self.spec,
             features: features.copied().collect(),
+            waters: (self.waters.iter().filter(|(_, w)| w.beyond(x, y) <= radius))
+                .cloned()
+                .collect(),
         }
     }
 
     pub fn height(&self, x: f64, y: f64) -> f64 {
         self.features
             .iter()
-            .fold(self.spec.base_height, |h, (_, f)| h + effect(f, x, y, h))
+            .fold(self.spec.base_height, |h, (id, f)| {
+                h + self.effect(id, f, x, y, h)
+            })
     }
 
     /// What each feature does to the ground here, in yards, skipping the ones
@@ -49,7 +59,7 @@ impl<'a> Terrain<'a> {
         let mut h = self.spec.base_height;
         let mut out = Vec::new();
         for (id, f) in &self.features {
-            let change = effect(f, x, y, h);
+            let change = self.effect(id, f, x, y, h);
             h += change;
             if change != 0.0 {
                 out.push((*id, change));
@@ -102,9 +112,37 @@ impl<'a> Terrain<'a> {
             }
         }
     }
+
+    /// How much a feature changes the ground at a point where it is at height `h`.
+    fn effect(&self, id: &str, feature: &Feature, x: f64, y: f64, h: f64) -> f64 {
+        let change = effect(feature, x, y, h);
+        match feature {
+            // Banks in a lake would dam the river off from it.
+            Feature::River(r) if change > 0.0 => {
+                change * self.needs_banks(id, along(&r.points, x, y).1, x, y, h)
+            }
+            _ => change,
+        }
+    }
+
+    /// 0 where ground at height `h` is under water that the river `id`, with its
+    /// surface at `z`, opens into, and 1 from a yard above that water on. A river
+    /// well above the other water still needs its banks, such as beside a hollow
+    /// that the sea fills.
+    fn needs_banks(&self, id: &str, z: f64, x: f64, y: f64, h: f64) -> f64 {
+        let others = self.waters.iter().filter(|(other, _)| *other != id);
+        others
+            .filter(|(_, w)| w.beyond(x, y) <= 0.0)
+            .map(|(_, w)| {
+                let level = w.surface(x, y);
+                1.0 - falloff(h - level, 0.0, 1.0) * falloff(z - level, JOIN / 3.0, JOIN)
+            })
+            .fold(1.0, f64::min)
+    }
 }
 
 /// How much a feature changes the ground at a point where it is at height `h`.
+/// Rivers also depend on the other waters, see `Terrain::effect`.
 fn effect(feature: &Feature, x: f64, y: f64, h: f64) -> f64 {
     match feature {
         Feature::Hill(f) => {
@@ -118,6 +156,10 @@ fn effect(feature: &Feature, x: f64, y: f64, h: f64) -> f64 {
             (z - h) * falloff(distance, f.width / 2.0, f.width / 2.0 + f.edge)
         }
         Feature::Noise(f) => f.height * noise(x / f.scale, y / f.scale, f.seed.unwrap_or(0)),
+        Feature::River(f) => {
+            let (distance, z) = along(&f.points, x, y);
+            (f.profile(distance, z) - h) * falloff(distance, f.firm(), f.reach())
+        }
         Feature::Paint(_)
         | Feature::Water(_)
         | Feature::Object(_)
@@ -271,6 +313,26 @@ mod tests {
         assert_eq!(part.features.len(), 2);
         for i in 0..100 {
             let (x, y) = (f64::from(i % 10) * 2.0 - 9.0, f64::from(i / 10) * 2.0 - 9.0);
+            assert_eq!(whole.height(x, y), part.height(x, y));
+        }
+    }
+
+    #[test]
+    fn near_knows_what_a_river_runs_into() {
+        let s = spec(json!([
+            {"kind": "hill", "at": [0, 0], "height": -12, "radius": 60},
+            {"kind": "water", "height": 8, "area": [[-60, -60], [-60, 60], [60, 60], [60, -60]]},
+            {"kind": "water", "height": 8, "area": [[500, 0], [600, 0], [600, 90]]},
+            {"kind": "river", "points": [[0, 200, 8], [0, 0, 8]], "width": 16}
+        ]));
+        let whole = Terrain::new(&s);
+        let part = whole.near(0.0, 20.0, 20.0);
+        assert_eq!((part.features.len(), part.waters.len()), (2, 2));
+        for i in 0..100 {
+            let (x, y) = (
+                f64::from(i % 10) * 2.0 - 9.0,
+                f64::from(i / 10) * 2.0 + 11.0,
+            );
             assert_eq!(whole.height(x, y), part.height(x, y));
         }
     }

@@ -2,7 +2,7 @@
 
 Generates World of Warcraft 3.3.5a maps from code, with the aim of letting an AI agent build complete maps over MCP.
 
-A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, water, ground textures, objects, buildings and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
+A map is a spec: a JSON file in `maps/` that lists its hills, ridges, roads, rivers, lakes, ground textures, objects, buildings and forests. The MCP server lets an agent create and change specs, ask questions about the ground they make, and turn them into game files. The game files are always generated from the spec, never edited.
 
 There are six maps so far, all made over MCP. All were tried in the 3.3.5a client on an AzerothCore server:
 
@@ -66,7 +66,19 @@ The revisions are in `history/<map>/`, one file each with the whole spec. Git ig
 
 ### Water
 
-A `water` is a lake, river, ocean or lava. It fills the ground that is lower than its surface, so it needs a hollow: a hill or ridge with negative height, or for a river a `level` a few yards lower than the water. It can cover the whole map, an area, or a course that runs downhill.
+A `water` is a lake, ocean or lava. It fills the ground that is lower than its surface, so it needs a hollow: a hill or ridge with negative height. It can cover the whole map, an area, or a course.
+
+A `river` makes its own bed, banks and water along a course, such as this one:
+
+    {"kind": "river", "points": [[440, -360, 87], [170, -365, 64], [-110, -470, 37]], "width": 18}
+
+- **Course:** each point has the height of the surface, which can only fall, or only rise, from the first to the last.
+- **Size:** `width` is the water from side to side and `depth` the middle, 3 yards if left out. The depth can be a quarter of the width at most, so that swimmers can climb out.
+- **Banks:** they rise to a yard above the water within 6 yards, and blend into the ground over `edge` yards, 20 if left out. Where the ground is too low, they hold the water in.
+- **Mouth:** a river makes no banks in other water, so it opens into lakes, seas and other rivers. Add those first, end the course well inside them, and keep it at the height of their surface until it is outside of their outline. Where a river and a lake overlap, the lake's surface counts.
+- **Cut off:** a warning says where dry ground cuts a river in two, or keeps it from water within 50 yards of its end. It also finds rivers made of levels and a `water`. A road needs a bridge, because a `level` across a river is a dam.
+
+For both:
 
 - The ocean is always at height 0, because the client has no other. A map with a coast needs its land above that.
 - Players wade up to 1.5 yards deep and swim in deeper water. Routes may swim, unless told not to, and never cross lava.

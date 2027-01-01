@@ -27,7 +27,7 @@ use std::{fmt::Write, path::Path, sync::Mutex};
 
 const INSTRUCTIONS: &str = "\
 Builds World of Warcraft 3.3.5a maps. A map is a spec: a list of features (hill, ridge, noise, \
-level, paint, water, object, building, scatter) on one or more tiles. Change the spec with these tools, check \
+level, paint, water, river, object, building, scatter) on one or more tiles. Change the spec with these tools, check \
 the result with inspect, find_route and view_map, then turn it into game files with build_map. No \
 screenshots are needed: the answers are computed from the same ground the files get.
 
@@ -90,7 +90,12 @@ compare and restore show and undo changes.
 
 Water, ocean and lava fill the ground that is lower than their surface. Players wade through water \
 up to 1.5 yards deep, swim in deeper water and can't cross lava. The sea is always at height 0, so \
-a map with a coast needs its land above that.";
+a map with a coast needs its land above that.
+
+A river is one feature that makes its own bed, banks and water, so don't build one from levels. Add \
+the lakes first. Let each end of its course lie well inside the lake, sea or river that it meets, at the \
+height of that surface, and only let it fall outside of that outline. Roads cross it on a bridge: a \
+level across it is a dam. A warning says where a river is cut off.";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

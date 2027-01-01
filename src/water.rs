@@ -5,12 +5,15 @@
 //! with a height at every corner.
 
 use crate::{
-    ground::{Mesh, SQUARE, SQUARES, SWIM, corner},
-    spec::{Feature, Liquid, MapSpec, Tile, Water},
-    terrain::{along, beyond},
+    ground::{Mesh, SQUARE, SQUARES, SWIM, corner, tile_at},
+    spec::{Feature, JOIN, Liquid, MapSpec, Tile, Water},
 };
 
-use std::hash::{Hash, Hasher};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    hash::{Hash, Hasher},
+};
 
 /// Squares along one side of a chunk.
 pub const SIDE: usize = 8;
@@ -18,6 +21,14 @@ pub const SIDE: usize = 8;
 const CORNERS: usize = SQUARES + 1;
 /// Water this much deeper than the ground where it ends counts as an open edge.
 const OPEN: f64 = 0.25;
+
+/// A water or a river from the spec, with its id.
+type Waters<'a> = (&'a str, Cow<'a, Water>);
+
+/// How far from the end of a river another water may begin, in yards, for the
+/// river to be meant to reach it, and how far apart their surfaces may be.
+const MOUTH: f64 = 50.0;
+const STEP: f64 = 3.0;
 
 /// One water feature.
 #[derive(Clone)]
@@ -54,35 +65,12 @@ pub struct Lakes {
     pub warnings: Vec<String>,
 }
 
-impl Water {
-    /// Height of the surface at a point, as if it reached everywhere.
-    fn surface(&self, x: f64, y: f64) -> f64 {
-        match &self.points {
-            Some(points) => along(points, x, y).1,
-            None => self.height.unwrap_or(0.0),
-        }
-    }
-
-    /// Whether its outline reaches into the square around a point.
-    fn covers(&self, x: f64, y: f64) -> bool {
-        let distance = match &self.points {
-            Some(points) => along(points, x, y).0 - self.width / 2.0,
-            None => beyond(&self.area, &None, 0.0, x, y),
-        };
-        distance < SQUARE / 2.0
-    }
-}
-
 impl Lakes {
     pub fn new(spec: &MapSpec, meshes: &[Mesh]) -> Self {
-        let waters: Vec<(&String, &Water)> = spec
-            .features
-            .iter()
-            .filter_map(|(id, f)| match f {
-                Feature::Water(w) => Some((id, w)),
-                _ => None,
-            })
-            .collect();
+        let waters = spec.waters();
+        // They come first among the waters.
+        let is_river = |f: &&Feature| matches!(f, Feature::River(_));
+        let rivers = spec.features.values().filter(is_river).count();
         if waters.is_empty() {
             return Self::default();
         }
@@ -117,14 +105,25 @@ impl Lakes {
                 (at(r + 0.5, c + 0.5), mesh.centre(row, col)),
             ];
             let [x, y] = ground[4].0;
-            let found = waters.iter().rposition(|(_, w)| {
-                ground.iter().any(|([x, y], z)| *z < w.surface(*x, *y)) && w.covers(x, y)
+            let fills = |w: &Water| {
+                ground.iter().any(|([x, y], z)| *z < w.surface(*x, *y))
+                    && w.beyond(x, y) < SQUARE / 2.0
+            };
+            let found = waters.iter().rposition(|(_, w)| fills(w)).map(|last| {
+                // A river between its banks may pass above a lake or sea.
+                let level = |i: usize| waters[i].1.surface(x, y);
+                let above = (0..rivers.min(last)).filter(|i| level(*i) > level(last) + JOIN);
+                let above = above.filter(|i| fills(&waters[*i].1));
+                above
+                    .max_by(|a, b| level(*a).total_cmp(&level(*b)))
+                    .unwrap_or(last)
             });
             *square = found.map_or(0, |i| i + 1);
         }
         lakes.keep_one_kind_per_chunk();
         lakes.find_levels(&waters);
         lakes.find_open_edges(meshes);
+        lakes.find_cuts(&waters, meshes);
         lakes.measure(meshes);
         lakes
     }
@@ -218,7 +217,7 @@ impl Lakes {
 
     /// Where two waters meet, the later one sets the height of the corners they
     /// share, so the surface has no gaps.
-    fn find_levels(&mut self, waters: &[(&String, &Water)]) {
+    fn find_levels(&mut self, waters: &[Waters]) {
         self.levels = (0..self.tiles.len() * CORNERS * CORNERS)
             .map(|i| {
                 let (tile, row, col) =
@@ -287,6 +286,155 @@ impl Lakes {
                 ));
             }
         }
+    }
+
+    /// Numbers the bodies of water that hang together, from 1. Gives the number
+    /// for each square, 0 if it is dry.
+    fn bodies(&self, meshes: &[Mesh]) -> Vec<u32> {
+        let mut bodies = vec![0; self.squares.len()];
+        let mut last = 0;
+        for start in 0..self.squares.len() {
+            if self.squares[start] == 0 || bodies[start] > 0 {
+                continue;
+            }
+            last += 1;
+            bodies[start] = last;
+            let mut open = vec![start];
+            while let Some(square) = open.pop() {
+                let (tile, row, col) = place(square);
+                let (r, c) = (row as isize, col as isize);
+                // A film of water over a dam doesn't join what is on its sides.
+                let flows = |corners: [(usize, usize); 2]| {
+                    let depth = |(r, c)| self.level(tile, r, c) - meshes[tile].corner(r, c);
+                    corners.into_iter().any(|c| depth(c) > OPEN)
+                };
+                for (next, corners) in [
+                    ((r - 1, c), [(row, col), (row, col + 1)]),
+                    ((r + 1, c), [(row + 1, col), (row + 1, col + 1)]),
+                    ((r, c - 1), [(row, col), (row + 1, col)]),
+                    ((r, c + 1), [(row, col + 1), (row + 1, col + 1)]),
+                ] {
+                    if let Some(next) = self.square(tile, next.0, next.1)
+                        && self.squares[next] > 0
+                        && bodies[next] == 0
+                        && flows(corners)
+                    {
+                        bodies[next] = last;
+                        open.push(next);
+                    }
+                }
+            }
+        }
+        bodies
+    }
+
+    /// The square at a point. None if it is off the map.
+    fn square_at(&self, x: f64, y: f64) -> Option<usize> {
+        let tile = self.tiles.iter().position(|t| Some(*t) == tile_at(x, y))?;
+        let [north, west] = corner(self.tiles[tile]);
+        let index = |v: f64| ((v / SQUARE) as usize).min(SQUARES - 1);
+        Some((tile * SQUARES + index(north - x)) * SQUARES + index(west - y))
+    }
+
+    /// Rivers that dry ground cuts in two, or keeps from the lake, sea or river
+    /// that they should run into.
+    fn find_cuts(&mut self, waters: &[Waters], meshes: &[Mesh]) {
+        if waters.iter().all(|(_, w)| w.points.is_none()) {
+            return;
+        }
+        let bodies = self.bodies(meshes);
+        // The largest body of each source. A puddle behind a dam isn't the lake.
+        let mut sizes = vec![HashMap::<u32, usize>::new(); waters.len()];
+        for (source, body) in self.squares.iter().zip(&bodies).filter(|(s, _)| **s > 0) {
+            *sizes[source - 1].entry(*body).or_default() += 1;
+        }
+        let main: Vec<Option<u32>> = sizes
+            .iter()
+            .map(|s| s.iter().max_by_key(|(b, n)| (**n, **b)).map(|(b, _)| *b))
+            .collect();
+        let middle = |square: usize| {
+            let (tile, row, col) = place(square);
+            let [north, west] = corner(self.tiles[tile]);
+            let (r, c) = (row as f64 + 0.5, col as f64 + 0.5);
+            [north - r * SQUARE, west - c * SQUARE]
+        };
+        // The highest dry ground on a straight way, and how far it is above `level`.
+        let dam = |from: [f64; 2], to: [f64; 2], level: f64| {
+            let squares = way(from, to).filter_map(|[x, y]| self.square_at(x, y));
+            squares
+                .map(|s| {
+                    let (tile, row, col) = place(s);
+                    (meshes[tile].centre(row, col) - level, middle(s))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+        };
+        let mut found = vec![];
+        for (i, (id, water)) in waters.iter().enumerate() {
+            let Some(points) = &water.points else {
+                continue;
+            };
+            let flat = |p: &[f64; 3]| [p[0], p[1]];
+            // The wet spots along its course, and the body that each is in.
+            let wet: Vec<([f64; 2], u32)> = points
+                .windows(2)
+                .flat_map(|p| way(flat(&p[0]), flat(&p[1])))
+                .filter_map(|at| Some((at, bodies[self.square_at(at[0], at[1])?])))
+                .filter(|(_, body)| *body > 0)
+                .collect();
+            let (Some(first), Some(last)) = (wet.first(), wet.last()) else {
+                continue;
+            };
+            if let Some(cut) = wet.windows(2).find(|w| w[0].1 != w[1].1) {
+                let [x, y] = [0, 1].map(|i| (cut[0].0[i] + cut[1].0[i]) / 2.0);
+                // Two heights of water that meet like a wall get their own warning.
+                if let Some((high, [x, y])) = dam(cut[0].0, cut[1].0, water.surface(x, y))
+                    && high > -OPEN
+                {
+                    found.push(format!(
+                        "{id} is cut in two near {x:.0}, {y:.0}, where the ground is {:.1} yd \
+                         above its surface. inspect names what raises it there. A road needs a \
+                         bridge",
+                        high.max(0.0)
+                    ));
+                }
+            }
+            for (end, body) in [(&points[0], first.1), (&points[points.len() - 1], last.1)] {
+                let [x, y, z] = *end;
+                if self.square_at(x, y).is_none() {
+                    continue;
+                }
+                let nearest = (self.squares.iter().zip(&bodies).enumerate())
+                    .filter(|(_, (s, b))| **s > 0 && **s != i + 1 && main[**s - 1] == Some(**b))
+                    .map(|(square, (s, b))| {
+                        let to = middle(square);
+                        ((to[0] - x).hypot(to[1] - y), s - 1, *b, to)
+                    })
+                    .filter(|(distance, other, ..)| {
+                        let other = &waters[*other].1;
+                        let is_level = (other.surface(x, y) - z).abs() <= STEP;
+                        let has_outline = other.area.is_some() || other.points.is_some();
+                        *distance <= MOUTH && is_level || has_outline && other.beyond(x, y) <= 0.0
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                let Some((_, other, _, to)) = nearest.filter(|(_, _, b, _)| *b != body) else {
+                    continue;
+                };
+                let Some((high, [hx, hy])) = dam([x, y], to, z) else {
+                    continue;
+                };
+                found.push(format!(
+                    "{id} ends at {x:.0}, {y:.0} without reaching {0}: the ground between them is \
+                     up to {1:.1} yd above its surface, near {hx:.0}, {hy:.0}. End its course well \
+                     inside {0}, at the height of that surface ({2:.1}), and lower what inspect says \
+                     raises the ground there. Banks made from levels do that; those of a river \
+                     feature don't",
+                    waters[other].0,
+                    high.max(0.0),
+                    waters[other].1.surface(x, y)
+                ));
+            }
+        }
+        self.warnings.extend(found);
     }
 
     fn measure(&mut self, meshes: &[Mesh]) {
@@ -389,6 +537,16 @@ impl Lakes {
     }
 }
 
+/// Points at most half a square apart on a straight line, its ends included.
+fn way(from: [f64; 2], to: [f64; 2]) -> impl Iterator<Item = [f64; 2]> {
+    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+    let steps = (length / SQUARE * 2.0).ceil().max(1.0) as usize;
+    (0..=steps).map(move |i| {
+        let t = i as f64 / steps as f64;
+        [0, 1].map(|axis| from[axis] + t * (to[axis] - from[axis]))
+    })
+}
+
 /// Tile, row and column of a square.
 fn place(square: usize) -> (usize, usize, usize) {
     (
@@ -440,6 +598,152 @@ mod tests {
             let (x, y) = (f64::from(x), f64::from(y));
             let surface = g.height(x, y).unwrap() + g.depth(x, y).unwrap().0;
             assert!((surface - f64::from(z - 1)).abs() < 0.3);
+        }
+    }
+
+    /// Two lakes 300 yards apart, and something between them.
+    fn lakes(between: Value) -> Ground {
+        let lake = |y: i32| {
+            [
+                json!({"kind": "hill", "at": [-260, y], "height": -13, "radius": 80}),
+                json!({"kind": "water", "height": -2, "area":
+                    [[-170, y - 90], [-170, y + 90], [-350, y + 90], [-350, y - 90]]}),
+            ]
+        };
+        let mut all = [lake(200), lake(-100)].concat();
+        all.extend(between.as_array().unwrap().clone());
+        ground(json!(all))
+    }
+
+    #[test]
+    fn a_river_opens_into_lakes() {
+        let river = json!({"kind": "river", "points": [[-260, 180, -2], [-260, -80, -2]],
+            "width": 20});
+        let g = lakes(json!([river]));
+        assert!(g.water.warnings.is_empty(), "{:?}", g.water.warnings);
+        // Deep enough to swim all the way, and dry on both banks.
+        for y in -80..180 {
+            let depth = g.depth(-260.0, f64::from(y)).unwrap().0;
+            assert!(depth > SWIM, "{depth} at {y}");
+        }
+        assert!(g.depth(-245.0, 50.0).is_none() && g.depth(-275.0, 50.0).is_none());
+        // No bank stands in the lake, beside the river or beyond its end.
+        for [x, y] in [
+            [-245, 180],
+            [-275, 180],
+            [-260, 195],
+            [-245, -80],
+            [-260, -95],
+        ] {
+            let (x, y) = (f64::from(x), f64::from(y));
+            let without = lakes(json!([])).height(x, y).unwrap();
+            assert!(
+                g.height(x, y).unwrap() <= without + 1e-9,
+                "a bank at {x}, {y}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_river_has_banks_where_the_ground_is_low() {
+        // Over a hollow and through a hill, and down to a sea.
+        let g = ground(json!([
+            {"kind": "level", "points": [[-266, 500, 5], [-266, -100, 5]], "width": 900, "edge": 0},
+            {"kind": "level", "points": [[-266, -500, -20], [-266, -300, -20]], "width": 900,
+                "edge": 150},
+            {"kind": "hill", "at": [-266, 300], "height": -9, "radius": 60},
+            {"kind": "hill", "at": [-266, 100], "height": 25, "radius": 60},
+            {"kind": "water", "liquid": "ocean"},
+            {"kind": "river", "points": [[-266, 450, 6], [-266, 0, 3], [-266, -250, 0]],
+                "width": 24, "edge": 30}
+        ]));
+        assert!(g.water.warnings.is_empty(), "{:?}", g.water.warnings);
+        let sources: Vec<_> = g.water.sources.iter().map(|s| (&*s.id, s.liquid)).collect();
+        assert_eq!(
+            sources,
+            [("river-6", Liquid::Water), ("water-5", Liquid::Ocean)]
+        );
+        for y in [300.0, 100.0] {
+            assert!((g.depth(-266.0, y).unwrap().0 - 3.0).abs() < 0.3);
+        }
+    }
+
+    #[test]
+    fn a_river_on_a_dam_stays_between_its_banks() {
+        // 30 yards above the ground beside it, and at an angle to the squares.
+        for edge in [0, 10, 40] {
+            let g = ground(json!([{"kind": "river", "width": 14, "edge": edge,
+                "points": [[-60, 400, 32], [-300, 100, 30], [-480, -400, 28]]}]));
+            assert!(
+                g.water.warnings.is_empty(),
+                "{edge}: {:?}",
+                g.water.warnings
+            );
+            let river = &g.water.sources[0];
+            assert!(river.area < 1.3 * 14.0 * 930.0, "{edge}: {}", river.area);
+        }
+    }
+
+    #[test]
+    fn a_river_that_is_cut_off_is_reported() {
+        let said = |between: Value| lakes(between).water.warnings;
+        let course = |z: i32| [[-260, 180, z], [-260, -80, z]];
+        // Made by hand, with banks that reach into the lakes.
+        let warnings = said(json!([
+            {"kind": "level", "points": course(0), "width": 50, "edge": 30},
+            {"kind": "level", "points": course(-5), "width": 6, "edge": 9},
+            {"kind": "water", "points": course(-2), "width": 34}
+        ]));
+        let [first, last] = &warnings[..] else {
+            panic!("{warnings:?}")
+        };
+        assert!(
+            first.starts_with(
+                "water-7 ends at -260, 180 without reaching water-2: the ground \
+                               between them is up to 2.0 yd above its surface"
+            ),
+            "{first}"
+        );
+        assert!(
+            last.contains("-260, -80 without reaching water-4"),
+            "{last}"
+        );
+
+        // Too short, and with a road across it.
+        let river = |from: i32| json!({"kind": "river", "points": [[-260, from, -2], [-260, -80, -2]], "width": 20});
+        let warnings = said(json!([river(100)]));
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("without reaching water-2"),
+            "{warnings:?}"
+        );
+        let warnings = said(json!([river(180),
+            {"kind": "level", "points": [[-200, 50, 1], [-320, 50, 1]], "width": 8, "edge": 8}]));
+        assert!(
+            warnings.len() == 1
+                && warnings[0].starts_with("river-5 is cut in two near -2")
+                && warnings[0].contains("the ground is 3.0 yd above"),
+            "{warnings:?}"
+        );
+        // A spring far from any lake is fine.
+        assert!(
+            said(
+                json!([{"kind": "river", "points": [[-60, 50, 3], [-260, 50, -2],
+            [-260, -80, -2]], "width": 12}])
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn rivers_meet() {
+        let points = [[-100, 50, -1], [-260, 50, -2]];
+        let g = lakes(json!([
+            {"kind": "river", "points": [[-260, 180, -2], [-260, -80, -2]], "width": 24},
+            {"kind": "river", "points": points, "width": 16}
+        ]));
+        assert!(g.water.warnings.is_empty(), "{:?}", g.water.warnings);
+        for x in -260..-100 {
+            assert!(g.depth(f64::from(x), 50.0).unwrap().0 > 1.5, "dry at {x}");
         }
     }
 
