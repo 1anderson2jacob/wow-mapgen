@@ -47,6 +47,12 @@ A scatter is a forest or other group of models from one feature. Each thing in i
 such as scatter-7/8123.9044, that inspect shows and change_feature and remove_features accept. \
 Grass grows by itself on textures that have it; find_assets shows which do.
 
+Vary what you scatter: mix at least three or four kinds of rock, as of trees and plants, in different \
+sizes. If a zone has few, take some from zones that look alike, such as Un'Goro and Sholazar Basin \
+for a jungle. Many rocks, cliff rocks above all, are open on a side, and players see through them \
+there. find_assets marks them as open: set that side into a steep slope, and use closed rocks on open \
+ground. A warning says which ones show it.
+
 A building stands as high as Blizzard usually has it, on ground that has to be level: add a level \
 at least as wide first. A warning says where the ground doesn't fit. Routes lead through doorways \
 and up stairs.
@@ -669,8 +675,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Search the game client for ground textures, models (with size and whether \
-                       they are solid), buildings (with size, furniture sets and the \
+        description = "Search the game client for ground textures, models (with size, whether \
+                       they are solid and whether a side is open), buildings (with size, furniture sets and the \
                        length of bridges) or maps to \
                        copy light from.",
         annotations(read_only_hint = true)
@@ -684,12 +690,9 @@ impl Server {
                 AssetKind::Light => "light",
             };
             let limit = p.limit.unwrap_or(40).clamp(1, 200);
-            let (lines, total) = project.find(kind, &p.words, limit)?;
-            Ok(format!(
-                "{} of {total} found\n{}",
-                lines.len(),
-                lines.join("\n")
-            ))
+            let found = project.find(kind, &p.words, limit)?;
+            let (listed, total) = (found.listed, found.total);
+            Ok(format!("{listed} of {total} found\n{}", found.text))
         })
     }
 

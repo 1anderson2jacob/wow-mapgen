@@ -651,7 +651,7 @@ def test_buildings(server):
                                    features=[{**farm, "at": [-100, 100], **change}])
         expect(not worked and why in said, f"add_features refuses {what}")
     listed = server.ok("find_assets", kind="building", words="human_farm/farm.wmo")
-    expect("1 of 1 found" in listed and "Set_A (18 things)" in listed and "33 times" in listed,
+    expect("1 of 1 found" in listed and "Set_A (18 things)" in listed and "on stock maps 33x" in listed,
            "find_assets lists the farm with its furniture")
 
 
@@ -1211,9 +1211,7 @@ def test_holes(servers, root, client, binary):
     server.ok("create_map", **at, id=908, name=name, tiles=[tile], base_height=20,
               base_texture=GROUND + "elwynngrassbase.blp")
     listed = server.ok("find_assets", kind="building", words="md_goldmine_1room")
-    mouth = re.search(r"a cave.* mouth is (\d+) yd to the front and (\d+) yd to the left of the origin and "
-                      r"opens to the front\. The ground there has to be (\S+) yd lower than at the origin, and the hill can "
-                      r"start (\d+) yd behind it", listed)
+    mouth = re.search(r"cave: mouth front (\d+) left (\d+), opens front, ground -(\S+), hill (\d+) behind", listed)
     expect(mouth, "find_assets says where a mine has its mouth, and how high its hill has to be")
     front, left, lower, back = map(float, mouth.groups())
     x, y = -400, 150
@@ -1486,7 +1484,7 @@ def test_bridges(server, root, client, binary):
     said = server.ok("add_features", **at, features=[{"kind": "building", "model": ROPE_BRIDGE, "at": [-250, 500]}])
     expect("is a bridge whose ends are" in said, "a bridge placed by its origin gets a hint")
     listed = server.ok("find_assets", kind="building", words="elwynnwidebridge")
-    expect("a bridge, 26.0 yd from end to end" in listed and "at most 8 yd below" in listed,
+    expect("bridge 26.0 long" in listed and "piers 8" in listed and "most N yd below its ends" in listed,
            "find_assets says how long a bridge is, and how far its piers reach")
 
     # The game shows things under a yard only within 30 yards of the camera.
@@ -1507,8 +1505,24 @@ def test_bridges(server, root, client, binary):
     listed = server.ok("find_assets", kind="model", words="passivedoodads/bottle")
     listed += server.ok("find_assets", kind="model", words="bottle01")
     barrel = server.ok("find_assets", kind="model", words="passivedoodads/barrel/barrel01")
-    expect("within 30 yd of the camera" in listed and "of the camera" not in barrel,
-           "find_assets says that a bottle doesn't show from afar")
+    expect("within 30 yd of the camera" in listed and re.search(r"bottle\S*: .*, tiny \d", listed)
+           and "tiny" not in barrel, "find_assets says that a bottle doesn't show from afar")
+
+    # Rocks made for a cliff, in the open and with their open front in a steep slope.
+    open_rock, closed_rock = MODELS + "cliffrocks/elwynncliffrock03.m2", ROCK
+    listed = server.ok("find_assets", kind="model", words="elwynn cliffrocks")
+    marks = re.findall(r"(elwynncliffrock0\d)\.m2: .*, open front \d+", listed)
+    expect(marks == [f"elwynncliffrock0{i}" for i in (3, 4, 5)], f"find_assets marks the open rocks: {marks}")
+    said = server.ok("add_features", map="Planks", label="rocks", features=[
+        {"kind": "level", "points": [[-420, 300, 0], [-470, 300, 70], [-520, 300, 70]], "width": 300, "edge": 5},
+        {"kind": "object", "model": open_rock, "at": [-100, 300]},
+        {"kind": "object", "model": closed_rock, "at": [-100, 350]},
+        {"kind": "object", "model": open_rock, "at": [-452, 300], "facing": 180, "scale": 0.8, "raise": -4},
+        {"kind": "object", "model": open_rock, "at": [-452, 350], "scale": 0.8, "raise": -4}])
+    shown = re.findall(r"WARNING (\S+) \((\S+)\) shows its open side", said)
+    ids = re.findall(r"object-\d+", said.splitlines()[0])
+    expect([i for i, _ in shown] == [ids[0], ids[3]],
+           f"rocks show their open side on level ground and the wrong way round, but not set in: {shown}")
 
 
 def road_distance(x, y):

@@ -91,9 +91,11 @@ These took testing to find out, so don't assume otherwise without a new test.
 
 **Rocks** (measured on the client's models, 1 Jan 2027)
 
-- Many rocks are open at the back or side, because they are made to stand in a cliff. An edge that only one triangle uses is open, once corners at the same place count as one. A rock shows its open side if such an edge is well above the ground. Of 529 rocks, boulders and cliffs of two yards and up, 138 have open edges higher than a quarter of their height above the origin. This is from the drawn triangles (`.skin`), not the solid ones.
-- `stranglethorncliffrock01` to `03` are open up to 13.6, 16.8 and 12.4 yards above their origin. `elwynncliffrock03` to `05` have the same sizes and the same open edges. `elwynncliffrock01` and `02` are closed.
-- Closed rocks that suit a jungle: `sholazar_rocka` to `rocke`, and the rocks of Un'Goro and the Swamp of Sorrows. The full list is `survey/rocks/rocks.tsv` in the handoff.
+- Many rocks are open on a side, because they are made to stand in a cliff. The client draws opaque triangles from one side only, unless the material says both (flag 4), so players see through them there. Corners go round to the left as seen from the front, as in buildings.
+- `src/shell.rs` draws a model from 36 directions and measures how much of it can be seen through. Closed rocks come out at exactly 0. Leaves and other cut-out triangles count as cover. A solid model is open if that is a third of what shows on level ground, and at least a square yard: 110 models, 25 of them rocks by name.
+- Blizzard sets the open side into the ground. On all stock tiles, 8% of 2,218 placements of such models show 3 square yards or more of it, and 2 of the 67 placements of the jungle's three rocks. So that is when a warning comes. With a lower bar for what counts as open, tree roots and crystals get false alarms, because other models stand around them.
+- `stranglethorncliffrock01` to `03` show 179, 164 and 184 square yards, all at their front. `elwynncliffrock03` to `05` have the same shapes. `elwynncliffrock01` and `02` are closed.
+- Closed rocks that suit a jungle: `sholazar_rocka` to `rocke`, and the rocks of Un'Goro and the Swamp of Sorrows. What `find_assets` says of every model in the client is `survey/rocks/open_models.tsv` in the handoff. The older `rocks.tsv` there only counts open edges, which finds many that nobody would notice.
 
 **Holes in the ground**
 
@@ -169,7 +171,7 @@ It was built with no help, and passed every check. In game, the user found it sl
 | Writing and fixing the map | 6.4 min | 70k |
 | Final build and server files | 2.6 min | 18k |
 
-- **Time:** 13 of the 22 minutes went to waiting for commands, mostly scripts that the agent wrote to try hill shapes around the cave. `find_assets` took about one, because it reads the client's files again in each session.
+- **Time:** 13 of the 22 minutes went to waiting for commands, mostly scripts that the agent wrote to try hill shapes around the cave. `find_assets` took about one, nearly all of it to work out the rooms and mouths of buildings, again at each call. Reading models takes well under a second.
 - **Tokens:** half are the output of commands, a quarter is `find_assets`, and a fifth is what the agent wrote.
 - **Rocks:** all 58 in the jungle are of the three open kinds. Nothing said so, and a search for "stranglethorn rock" finds no others.
 - **Rivers:** each was made of a `level` for its banks, one for its bed, and a `water`. The round end of the banks reached into the lake and filled it up to 2.5 yards above the water, at all four ends. Nothing warned of it.
@@ -178,7 +180,7 @@ It was built with no help, and passed every check. In game, the user found it sl
 | Step | What it adds | Done when |
 | --- | --- | --- |
 | **3a Rivers** **[impl]** | One `river` makes the bed, the banks and the water, and opens into lakes. A warning if dry ground cuts a river off. | The rivers of Diamond Hollow reach their lakes, and the old ones get the warning. |
-| **3b Rocks and lookups** | `find_assets` says which rocks are open, and a warning says when an open side shows. The instructions ask for several kinds of rock, also from similar zones. Shorter and faster `find_assets`, without leaving anything out. | The jungle rocks of Diamond Hollow get the warning, and stock maps mostly don't. |
+| **3b Rocks and lookups** **[impl]** | `find_assets` says which rocks are open, and a warning says when an open side shows. The instructions ask for several kinds of rock, also from similar zones. Shorter and faster `find_assets`, without leaving anything out. | The jungle rocks of Diamond Hollow get the warning, and stock maps mostly don't. |
 | **3c Cliffs** | An option for steep slopes: open rocks set in with their backs buried, a rougher surface, several rock textures, and bushes on ledges. A warning for large bare slopes. Needs 3b. | The user finds the border and the mountainside good in game. |
 | **3d Caves** | Placing a cave can make its hill too, when asked. Nothing makes one unasked, as decided above. | A cave opens in one step, without trying out shapes. |
 | **The same prompt again** | | Time, tokens and looks are compared with the table above. |
@@ -256,7 +258,7 @@ The largest risk is quality: a map can pass every check and still look empty or 
 **Roadmap**
 
 1. One generated tile that loads in the real client, made entirely over MCP. **Done 29 Dec 2026**: the user confirmed in game that the pass can be walked, the ridge can't be climbed and the light is right.
-2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (**done 30 Dec 2026**, seen in game by the user), 2f underground (**done 31 Dec 2026**, seen in game by the user). The first zone, Diamond Hollow, was built from a prompt on 31 Dec 2026 and installed. What is left is what it got wrong: 3a rivers (**built 1 Jan 2027**, not yet seen in game), 3b to 3d, and the same prompt again.
+2. A small zone from a short description: 2a forests and ground cover (**done 29 Dec 2026**, seen in game by the user), 2c water (**done 29 Dec 2026**, seen in game by the user), 2b revisions and undo (**done 29 Dec 2026**), 2d buildings from the outside (**done 30 Dec 2026**, seen in game by the user), 2e indoors (**done 30 Dec 2026**, seen in game by the user), 2f underground (**done 31 Dec 2026**, seen in game by the user). The first zone, Diamond Hollow, was built from a prompt on 31 Dec 2026 and installed. What is left is what it got wrong: 3a rivers (**done 1 Jan 2027**, seen in game by the user), 3b rocks and lookups (**done 1 Jan 2027**), 3c and 3d, and the same prompt again.
 3. Review app, with minimap images, since both need maps drawn from above.
 4. Later: more than 16 tiles, and several maps in one patch.
 

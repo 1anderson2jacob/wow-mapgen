@@ -380,8 +380,9 @@ pub struct Scatter {
     /// Why it is here, for whoever reads the spec later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// Models to choose from. Use separate scatters for trees and for bushes,
-    /// since they need different density and spacing.
+    /// Models to choose from: several, so that it doesn't look copied. Use separate
+    /// scatters for trees and for bushes, since they need different density and
+    /// spacing. Avoid rocks that find_assets marks as open.
     pub models: Vec<Choice>,
     /// Corners of an area, three or more [x, y] points. Use this or `points`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -47,7 +47,7 @@ To use the server from Claude Code, put this in `.mcp.json` in this folder, with
 | `inspect` | Height, slope, water, textures, nearby objects and walkability at given points |
 | `find_route` | The way between two points, on foot or also swimming, or what blocks it |
 | `view_map` | The map as text: heights, walkable regions, water, textures or objects |
-| `find_assets` | Search the client for textures and the grass that grows on them, models, buildings and light |
+| `find_assets` | Search the client for textures and the grass that grows on them, models, buildings and light. Explains its short words at the top |
 | `build_map` | Generate the game files and check them |
 
 Positions are world coordinates in yards, as `.gps` shows them in game: x grows north, y grows west. For `inspect` and `find_route`, `[x, y]` means ground level, and `[x, y, z]` the floor nearest height z.
@@ -90,6 +90,8 @@ Water that stops in the open, or drops like a wall, gets a warning.
 ### Forests
 
 A `scatter` fills an area with trees, bushes or rocks at a given density. It keeps off steep slopes, roads, water, buildings, solid objects and what earlier scatters place.
+
+Many rocks are open on a side, because they are made to be set into a cliff. The client draws rock from outside only, so players see straight through them there. `find_assets` marks such models as `open`, with the side and how much of it shows. If it shows on the map, a warning says so. The tool draws the model from all around to find out, with the ground around it. What other models or buildings hide isn't counted.
 
 Each thing in it has its own id, such as `scatter-10/8849.8409`, which `inspect` shows. Changing or removing one leaves all the others where they are. So does changing the density, the area or a road: that only adds or removes things.
 

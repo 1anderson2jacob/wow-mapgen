@@ -4,6 +4,7 @@ use crate::{
     building::{Building, is_group},
     model::Model,
     refit::Files,
+    shell::Shell,
     spec::asset_path,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -76,6 +77,13 @@ impl Client {
 
     pub fn model(&mut self, name: &str) -> Result<Model> {
         Model::parse(&self.read(name)?).with_context(|| format!("reading {name}"))
+    }
+
+    /// What is drawn of a model.
+    pub fn shell(&mut self, name: &str) -> Result<Shell> {
+        let stem = name.strip_suffix(".m2").unwrap_or(name);
+        let skin = self.read(&format!("{stem}00.skin"))?;
+        Shell::parse(&self.read(name)?, &skin).with_context(|| format!("reading {name}"))
     }
 
     pub fn building(&mut self, name: &str) -> Result<Building> {

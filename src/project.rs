@@ -13,6 +13,7 @@ use crate::{
     model::{Model, Placed, Point, Surface},
     refit::{self, Files, Piece},
     scatter::{self, Outcome, Things},
+    shell::{Opening, Shell},
     spec::{Feature, Liquid, MapSpec, Tile, check_folder, number},
     terrain::Terrain,
     walls::stuck,
@@ -26,6 +27,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
 };
 use wow_mpq::ArchiveBuilder;
@@ -50,7 +56,10 @@ pub struct Project {
     root: PathBuf,
     client: Client,
     models: HashMap<String, Model>,
+    shells: Shells,
     buildings: HashMap<String, Building>,
+    /// What `find` says about buildings. Working it out takes long.
+    described: HashMap<String, String>,
     /// Buildings with a set of furniture in them.
     furnished: HashMap<(String, usize), Model>,
     heights: Heights,
@@ -60,6 +69,69 @@ pub struct Project {
     grass: Grass,
     assets: Vec<String>,
 }
+
+/// What is drawn of models, and how open each is on level ground. None for those
+/// that players walk through, or that can't be read.
+type Shells = HashMap<String, Option<(Shell, Opening)>>;
+
+/// Assets that `find` found, as it lists them.
+pub struct Found {
+    pub listed: usize,
+    pub total: usize,
+    pub text: String,
+}
+
+/// What the short words in a list of assets mean, for those that are in it.
+const NOTES: [(&str, &str); 10] = [
+    (
+        " x ",
+        "Sizes are front to back x left to right x height, in yards.",
+    ),
+    (
+        "tiny",
+        "tiny N: under a yard in size, so the game only shows it within 30 yd of the camera, \
+         unless its scale is N or more.",
+    ),
+    (
+        "open ",
+        "open SIDE N: made to be set into a slope or wall with that side. In the open, players see \
+         through N sq yd of it. Use others on open ground.",
+    ),
+    (
+        "middle ",
+        "middle: where the middle of the building is from its origin.",
+    ),
+    (
+        "on stock maps 0x",
+        "on stock maps 0x: on the ground in none, so its height is a guess: the origin goes on the \
+         ground.",
+    ),
+    (
+        "heights vary",
+        "heights vary: it stands at very different heights on stock maps, so check how it stands.",
+    ),
+    (
+        "bridge",
+        "bridge: place it with between. piers N: it stands on piers, so the ground under it can be at \
+         most N yd below its ends, or less if it is tilted.",
+    ),
+    (
+        "cave:",
+        "cave: has to be covered by a hill. For each mouth: where it is from the origin, the side that \
+         it opens to, how much higher (+) or lower (-) the ground there has to be than at the origin, \
+         and how many yards behind it the hill can start. ceilings: how far they reach above (+) or \
+         below (-) the ground at the origin.",
+    ),
+    (
+        "rooms down",
+        "rooms down N: that far below the ground, which opens for them where the holes fit: most likely \
+         with facing 0, 90, 180 or 270.",
+    ),
+    (
+        "has liquid",
+        "has liquid: water or another one inside, which routes don't know of.",
+    ),
+];
 
 /// A spec worked out into ground and placed objects.
 pub struct World<'a> {
@@ -73,6 +145,7 @@ pub struct World<'a> {
     /// How far buildings were lifted to clear their floors of the ground, by id.
     lifts: HashMap<String, f64>,
     pub grass: &'a Grass,
+    shells: &'a Shells,
     /// Things that are allowed but probably not intended.
     pub warnings: Vec<String>,
 }
@@ -98,7 +171,9 @@ impl Project {
             grass: Grass::load(&mut client)?,
             client,
             models: HashMap::new(),
+            shells: HashMap::new(),
             buildings: HashMap::new(),
+            described: HashMap::new(),
             furnished: HashMap::new(),
             heights: Heights::load()?,
             bridges: Bridges::load()?,
@@ -280,6 +355,23 @@ impl Project {
         Ok(&self.models[path])
     }
 
+    /// Reads what is drawn of some models, unless it is known.
+    fn load_shells(&mut self, paths: &[&str]) {
+        let mut new = vec![];
+        for path in paths {
+            if self.shells.contains_key(*path) {
+                continue;
+            }
+            let solid = self.load_model(path).is_ok_and(|m| !m.solid.is_empty());
+            let shell = solid.then(|| self.client.shell(path).ok()).flatten();
+            new.push((path.to_string(), shell));
+        }
+        let openings = spread(&new, |(_, shell)| shell.as_ref().map(Shell::opening));
+        for ((path, shell), opening) in new.into_iter().zip(openings) {
+            self.shells.insert(path, shell.zip(opening));
+        }
+    }
+
     fn load_building(&mut self, path: &str) -> Result<&Building> {
         if !self.buildings.contains_key(path) {
             let building = self.client.building(path)?;
@@ -344,11 +436,12 @@ impl Project {
 
     /// The ground and everything on it, without where players can walk.
     fn place<'a>(&'a mut self, spec: &'a MapSpec) -> Result<World<'a>> {
-        for asset in spec.assets() {
-            if asset.ends_with(".m2") {
-                self.load_model(asset)?;
-            }
+        let models = spec.assets().into_iter().filter(|a| a.ends_with(".m2"));
+        let models: Vec<&str> = models.collect();
+        for model in &models {
+            self.load_model(model)?;
         }
+        self.load_shells(&models);
         let mut sets = HashMap::new();
         for (id, feature) in &spec.features {
             if let Feature::Building(b) = feature {
@@ -609,6 +702,7 @@ impl Project {
             crossings,
             lifts,
             grass: &self.grass,
+            shells: &self.shells,
             warnings,
         })
     }
@@ -668,6 +762,7 @@ impl Project {
             files.push((MINIMAPS.to_string(), list));
         }
         let mut warnings = world.warnings.clone();
+        warnings.extend(world.open_sides());
         let adts: Vec<Result<adt::Adt>> = thread::scope(|scope| {
             let build = |tile| {
                 adt::build(
@@ -751,8 +846,8 @@ impl Project {
         Ok((report, passed))
     }
 
-    /// Assets whose path contains every word, and how many there are in total.
-    pub fn find(&mut self, kind: &str, words: &str, limit: usize) -> Result<(Vec<String>, usize)> {
+    /// Assets whose path contains every word.
+    pub fn find(&mut self, kind: &str, words: &str, limit: usize) -> Result<Found> {
         let words = words.to_lowercase().replace('\\', "/");
         let words: Vec<&str> = words.split_whitespace().collect();
         let matches = |name: &str| words.iter().all(|w| name.contains(w));
@@ -764,8 +859,11 @@ impl Project {
                 .filter(|(id, name)| lit.contains(id) && matches(&name.to_lowercase()))
                 .map(|(id, name)| format!("{id} {name}"))
                 .collect();
-            let total = found.len();
-            return Ok((found.into_iter().take(limit).collect(), total));
+            return Ok(Found {
+                listed: found.len().min(limit),
+                total: found.len(),
+                text: found[..found.len().min(limit)].join("\n"),
+            });
         }
         if self.assets.is_empty() {
             self.assets = self.client.assets()?;
@@ -775,137 +873,94 @@ impl Project {
             "building" => ".wmo",
             _ => ".m2",
         };
-        let found: Vec<String> = self
-            .assets
-            .iter()
-            .filter(|n| n.ends_with(ending) && matches(n))
-            .cloned()
-            .collect();
+        let found = self.assets.iter();
+        let found = found.filter(|n| n.ends_with(ending) && matches(n));
+        let mut found: Vec<String> = found.cloned().collect();
         let total = found.len();
-        let mut lines = vec![];
-        for name in found.into_iter().take(limit) {
-            if kind == "texture" {
-                let grass = match self.grass.models(&name) {
-                    [] => "nothing grows on it".to_string(),
-                    models => format!("grows {}", models.join(", ")),
-                };
-                lines.push(format!("{name} ({grass})"));
-                continue;
-            }
-            if kind == "building" {
-                lines.push(self.describe_building(&name));
-                continue;
-            }
-            // Some old models can't be read; still list them, but say so.
-            let about = match self.load_model(&name) {
-                Ok(m) => {
-                    let size = |i: usize| m.bounds[1][i] - m.bounds[0][i];
-                    let solid = if m.solid.is_empty() {
-                        "not solid"
-                    } else {
-                        "solid"
-                    };
-                    let mut about = format!(
-                        "{:.1} x {:.1} yd, {:.1} yd high, {solid}",
-                        size(0),
-                        size(1),
-                        size(2)
-                    );
-                    if m.longest() > 0.0 && m.is_tiny(1.0) {
-                        about += "; the game only shows it within 30 yd of the camera, because \
-                                  it is under a yard in size";
-                        // Rounded up, so that it is surely enough.
-                        let scale = (20.0 / m.longest() + 0.1).ceil() / 20.0;
-                        about += &format!(". That takes a scale of {scale:.2} to change");
-                    }
-                    about
-                }
-                Err(e) => format!("unusable: {e:#}"),
-            };
-            lines.push(format!("{name} ({about})"));
+        found.truncate(limit);
+        let names: Vec<&str> = found.iter().map(String::as_str).collect();
+        match kind {
+            "texture" => {}
+            "building" => self.describe_buildings(&names),
+            _ => self.load_shells(&names),
         }
-        Ok((lines, total))
+        let about = names.iter().map(|name| match kind {
+            "texture" => match self.grass.models(name) {
+                [] => "no grass".to_string(),
+                models => format!("grows {}", models.join(", ")),
+            },
+            "building" => self.described[*name].clone(),
+            _ => self.describe_model(name),
+        });
+        let about: Vec<String> = about.collect();
+        Ok(Found {
+            listed: names.len(),
+            total,
+            text: list(&names, &about),
+        })
     }
 
-    fn describe_building(&mut self, name: &str) -> String {
-        let usual = self.heights.get(name);
-        let bridge = self.bridges.get(name).copied();
-        let b = match self.load_building(name) {
-            Ok(b) => b,
-            Err(e) => return format!("{name} (unusable: {e:#})"),
+    /// Needs the model's shell to be loaded, which also loads the model.
+    fn describe_model(&self, name: &str) -> String {
+        // Some old models can't be read; still list them, but say so.
+        let Some(m) = self.models.get(name) else {
+            return "unusable: it can't be read".to_string();
         };
-        let size = |i: usize| b.bounds[1][i] - b.bounds[0][i];
-        let mut about = format!("{:.0} x {:.0} yd, {:.0} yd high", size(0), size(1), size(2));
-        // Far from the origin, `at` isn't where the building ends up.
-        let middle = [0, 1].map(|i| (b.bounds[0][i] + b.bounds[1][i]) / 2.0);
-        if middle[0].hypot(middle[1]) > 5.0 {
-            let side = |v: f64, plus: &str, minus: &str| {
-                format!(
-                    "{:.0} yd to the {}",
-                    v.abs(),
-                    if v > 0.0 { plus } else { minus }
-                )
-            };
-            about += &format!(
-                "; its middle is {} and {} of the origin",
-                side(middle[0], "front", "back"),
-                side(middle[1], "left", "right")
-            );
+        let size = [0, 1, 2].map(|i| m.bounds[1][i] - m.bounds[0][i]);
+        let mut about = format!("{:.1} x {:.1} x {:.1}", size[0], size[1], size[2]);
+        about += if m.solid.is_empty() {
+            ", not solid"
+        } else {
+            ", solid"
+        };
+        if m.longest() > 0.0 && m.is_tiny(1.0) {
+            // Rounded up, so that it is surely enough.
+            let scale = (20.0 / m.longest() + 0.1).ceil() / 20.0;
+            about += &format!(", tiny {scale:.2}");
         }
-        about += &match usual {
-            None => "; not on the ground in any stock map, so its height is a guess: the origin \
-                     goes on the ground"
-                .to_string(),
-            Some(u) => format!(
-                "; {} on stock maps{}",
-                match u.places {
-                    1 => "once".to_string(),
-                    n => format!("{n} times"),
-                },
-                if u.is_steady() || bridge.is_some() {
-                    ""
-                } else {
-                    ", at very different heights, so check how it stands"
-                }
-            ),
+        if let Some(Some((_, opening))) = self.shells.get(name)
+            && opening.is_open()
+        {
+            about += &format!(", open {} {:.0}", opening.name(), opening.area);
+        }
+        about
+    }
+
+    /// Works out what to say about some buildings, unless it is known. Some are
+    /// huge, so this keeps none of them, and has only a few in memory at a time.
+    fn describe_buildings(&mut self, names: &[&str]) {
+        const WORKERS: usize = 4;
+        let (client, heights, bridges) = (&mut self.client, &self.heights, &self.bridges);
+        let new = names.iter().filter(|n| !self.described.contains_key(**n));
+        let new: Vec<&str> = new.copied().collect();
+        let (give, take) = mpsc::sync_channel::<(&str, Building)>(1);
+        let take = Mutex::new(take);
+        let done = Mutex::new(vec![]);
+        let add = |name: &str, about| {
+            let mut done = done.lock().expect("no worker panicked");
+            done.push((name.to_string(), about));
         };
-        if let Some(bridge) = bridge {
-            about += &format!(
-                "; a {}bridge, {:.1} yd from end to end, with a way about {:.0} yd wide: place it \
-                 with between",
-                if bridge.whole { "" } else { "broken " },
-                bridge.length,
-                bridge.width
-            );
-            if let Some(drop) = bridge.drop {
-                about += &format!(
-                    "; stands on piers, so the ground under it can be at most {drop:.0} yd below \
-                     its ends, or less if it is tilted"
-                );
+        thread::scope(|scope| {
+            for _ in 0..WORKERS {
+                scope.spawn(|| {
+                    while let Ok((name, building)) = {
+                        let take = take.lock().expect("no worker panicked");
+                        take.recv()
+                    } {
+                        add(name, describe_building(heights, bridges, name, &building));
+                    }
+                });
             }
-        }
-        if b.sets.len() > 1 {
-            let sets: Vec<String> = b.sets[1..]
-                .iter()
-                .map(|s| format!("{} ({} things)", s.name, s.things.len()))
-                .collect();
-            about += &format!("; furniture sets: {}", sets.join(", "));
-        }
-        let model = b.furnish(0, &HashMap::new());
-        let height = usual.map_or(0.0, |u| u.height);
-        if let Some(below) = below(&model, -height) {
-            about += &describe_rooms(&below, height);
-        }
-        if b.wet {
-            about += "; has water or another liquid in it, which routes don't know of";
-        }
-        if !b.is_solid() {
-            about += "; not solid";
-        }
-        if name.contains("/transports/") {
-            about += "; probably a ship or lift that the server moves";
-        }
-        format!("{name} ({about})")
+            for name in new {
+                match client.building(name) {
+                    Ok(building) => give.send((name, building)).expect("the workers wait"),
+                    Err(e) => add(name, format!("unusable: {e:#}")),
+                }
+            }
+            drop(give);
+        });
+        self.described
+            .extend(done.into_inner().expect("no worker panicked"));
     }
 
     /// Copies files out of the client, as they are.
@@ -920,40 +975,139 @@ impl Project {
     }
 }
 
+/// What `find` says about a building.
+fn describe_building(heights: &Heights, bridges: &Bridges, name: &str, b: &Building) -> String {
+    let usual = heights.get(name);
+    let bridge = bridges.get(name).copied();
+    let size = [0, 1, 2].map(|i| b.bounds[1][i] - b.bounds[0][i]);
+    let mut about = format!("{:.0} x {:.0} x {:.0}", size[0], size[1], size[2]);
+    // Far from the origin, `at` isn't where the building ends up.
+    let middle = [0, 1].map(|i| (b.bounds[0][i] + b.bounds[1][i]) / 2.0);
+    if middle[0].hypot(middle[1]) > 5.0 {
+        about += &format!("; middle {}", beside(middle[0], middle[1]));
+    }
+    about += &format!("; on stock maps {}x", usual.map_or(0, |u| u.places));
+    if usual.is_some_and(|u| !u.is_steady()) && bridge.is_none() {
+        about += ", heights vary";
+    }
+    if let Some(bridge) = bridge {
+        about += &format!(
+            "; {}bridge {:.1} long, way {:.0} wide",
+            if bridge.whole { "" } else { "broken " },
+            bridge.length,
+            bridge.width
+        );
+        if let Some(drop) = bridge.drop {
+            about += &format!(", piers {drop:.0}");
+        }
+    }
+    if b.sets.len() > 1 {
+        let sets = b.sets[1..].iter();
+        let sets = sets.map(|s| format!("{} ({} things)", s.name, s.things.len()));
+        about += &format!("; furniture {}", sets.collect::<Vec<_>>().join(", "));
+    }
+    let model = b.furnish(0, &HashMap::new());
+    let height = usual.map_or(0.0, |u| u.height);
+    if let Some(below) = below(&model, -height) {
+        about += &describe_rooms(&below, height);
+    }
+    if b.wet {
+        about += "; has liquid";
+    }
+    if !b.is_solid() {
+        about += "; players walk through it";
+    }
+    if name.contains("/transports/") {
+        about += "; probably a ship or lift that the server moves";
+    }
+    about
+}
+
+/// Does some work on many things, several at a time. Results are in order.
+fn spread<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(vec![]);
+    let workers = thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    thread::scope(|scope| {
+        for _ in 0..workers.min(all.len()) {
+            scope.spawn(|| {
+                // One at a time, because a few take much longer than the rest.
+                while let Some((i, one)) = {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    all.get(i).map(|one| (i, one))
+                } {
+                    let result = work(one);
+                    done.lock().expect("no worker panicked").push((i, result));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().expect("no worker panicked");
+    done.sort_unstable_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+/// Lists assets by folder, so that no long path is there twice, after what the
+/// words in the list mean.
+fn list(names: &[&str], about: &[String]) -> String {
+    let mut out = String::new();
+    for (word, note) in NOTES {
+        if about.iter().any(|a| a.contains(word)) {
+            out += &format!("{note}\n");
+        }
+    }
+    let split = |name: &str| name.rfind('/').map_or(0, |i| i + 1);
+    let all: Vec<_> = names.iter().zip(about).collect();
+    let mut body = String::new();
+    let mut grouped = false;
+    for group in all.chunk_by(|(a, _), (b, _)| a[..split(a)] == b[..split(b)]) {
+        if let [(name, about)] = group {
+            body += &format!("{name}: {about}\n");
+            continue;
+        }
+        grouped = true;
+        body += &format!("{}\n", &group[0].0[..split(group[0].0)]);
+        for (name, about) in group {
+            body += &format!("  {}: {about}\n", &name[split(name)..]);
+        }
+    }
+    if grouped {
+        out += "A path is the folder with the name right after it.\n";
+    }
+    out + body.trim_end()
+}
+
+/// Where something is from the origin of a building.
+fn beside(front: f64, left: f64) -> String {
+    let side = |v: f64, plus: &str, minus: &str| {
+        format!("{} {:.0}", if v > 0.0 { plus } else { minus }, v.abs())
+    };
+    format!(
+        "{} {}",
+        side(front, "front", "back"),
+        side(left, "left", "right")
+    )
+}
+
 /// What the ground has to be like for a building with rooms below it. `usual` is
 /// how high above the ground its origin will be.
 fn describe_rooms(below: &Below, usual: f64) -> String {
     let Some((mouths, top)) = &below.cave else {
-        return format!(
-            "; has rooms down to {:.1} yd below the ground, which opens for them where the holes fit: \
-             most likely with facing 0, 90, 180 or 270",
-            -(below.lowest + usual)
-        );
+        return format!("; rooms down {:.1}", -(below.lowest + usual));
     };
-    let mut out = "; a cave, which has to be covered by a hill".to_string();
-    let side = |v: f64, plus: &str, minus: &str| {
-        let way = if v > 0.0 { plus } else { minus };
-        format!("{:.0} yd to the {way}", v.abs())
-    };
-    for (i, mouth) in mouths.iter().take(3).enumerate() {
+    let mouths = mouths.iter().take(3).map(|mouth| {
         let [front, left, up] = mouth.at;
-        let opens = ["front", "back", "left", "right"][mouth.side];
-        out += &format!(
-            ". {} mouth is {} and {} of the origin and opens to the {opens}. The ground there has to \
-             be {:.1} yd {} than at the origin, and the hill can start {:.0} yd behind it",
-            if i == 0 { "Its" } else { "Another" },
-            side(front, "front", "back"),
-            side(left, "left", "right"),
-            (up + usual).abs(),
-            if up + usual < 0.0 { "lower" } else { "higher" },
+        format!(
+            "mouth {}, opens {}, ground {:+.1}, hill {:.0} behind",
+            beside(front, left),
+            ["front", "back", "left", "right"][mouth.side],
+            up + usual,
             mouth.roof
-        );
-    }
-    out + &format!(
-        ". Its ceilings reach up to {:.1} yd {} the ground at the origin",
-        (top + usual).abs(),
-        if top + usual < 0.0 { "below" } else { "above" }
-    )
+        )
+    });
+    let mouths: Vec<String> = mouths.collect();
+    let top = format!("ceilings {:+.1}", top + usual);
+    format!("; cave: {}", [mouths, vec![top]].concat().join("; "))
 }
 
 /// A copy of a building with what was put in its indoor rooms.
@@ -1232,6 +1386,52 @@ const BANK: f64 = 2.0;
 const DETOUR: f64 = 1.3;
 
 impl World<'_> {
+    /// Warns of models whose open side shows, such as rocks made for a cliff.
+    fn open_sides(&self) -> Vec<String> {
+        let open = self.objects.iter().filter_map(|o| {
+            let (shell, level) = self.shells.get(o.path)?.as_ref()?;
+            // What is around it in a building isn't known.
+            let on = self.spec.features.get(&o.id).and_then(Feature::on);
+            (o.building.is_none() && on.is_none() && level.is_open()).then_some((o, shell, level))
+        });
+        let open: Vec<_> = open.collect();
+        let found = spread(&open, |(o, shell, _)| {
+            let turn = o.turn();
+            shell.opening_at(|p| o.to_world(turn, p), |x, y| self.ground.height(x, y))
+        });
+        // How many there are of each kind in each feature, and those that show.
+        let mut kinds: IndexMap<(&str, &str), (usize, Vec<_>)> = IndexMap::new();
+        for ((o, _, level), opening) in open.iter().zip(found) {
+            let feature = o.id.split('/').next().unwrap_or(&o.id);
+            let (count, shown) = kinds.entry((feature, o.path)).or_default();
+            *count += 1;
+            if opening.shows() {
+                shown.push((opening.area, *o, level.name()));
+            }
+        }
+        let mut out = vec![];
+        for ((feature, path), (count, shown)) in kinds {
+            let most = shown.iter().max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((area, worst, side)) = most else {
+                continue;
+            };
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let which = if worst.id == feature {
+                format!("{feature} ({name}) shows its open side")
+            } else {
+                let many = shown.len();
+                format!("{feature}: {many} of {count} {name} show their open side")
+            };
+            out.push(format!(
+                "{which}, and players see through up to {area:.0} sq yd of it, most at {:.0}, {:.0}. \
+                 It is made to be set into a slope or wall with its {side}. On open ground, use \
+                 models that find_assets doesn't mark as open",
+                worst.at[0], worst.at[1]
+            ));
+        }
+        out
+    }
+
     /// A short account of the whole map, for whoever has to know what they built.
     pub fn summary(&self) -> String {
         let mut out = String::new();
@@ -1350,7 +1550,7 @@ impl World<'_> {
             }
             out += "\n";
         }
-        for warning in &self.warnings {
+        for warning in self.warnings.iter().chain(&self.open_sides()) {
             out += &format!("WARNING {warning}\n");
         }
         out
